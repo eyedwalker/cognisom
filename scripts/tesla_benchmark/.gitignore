@@ -1,0 +1,6 @@
+# Wells 2020 is NOT open access: its supplement is fetched at run time
+# and never committed. The derived label table is the same content in
+# another shape, so it stays out too.
+downloads/
+labels.tsv
+scores.json
