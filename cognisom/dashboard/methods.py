@@ -30,6 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from cognisom.provenance import ENGINE, ENGINE_ORDER, Provenance
+
 #: Where the narrative lives. Rendered by the page; the path is checked
 #: by the test, so a moved file breaks the build and not the reader.
 NARRATIVE = "docs/simulation_methods.md"
@@ -84,6 +86,50 @@ class ModuleRow:
 #: integrators rather than biology. The test asserts that every module
 #: an ordinary run ENABLES has a row here, so a new one cannot ship
 #: undescribed.
+#: Kill-path provenance badges and glosses. These live here rather
+#: than on the page because a test has to be able to check that every
+#: status the engine emits is badged AND explained; it used to grep the
+#: page's source for a quoted literal, which stopped working the moment
+#: the keys were derived from the enum instead of retyped.
+#:
+#: Kill-path provenance vocabulary, from KillParameter. An unknown
+#: status falls back to a grey badge carrying the raw word rather than
+#: being dropped, so a new label shows up on the page instead of
+#: silently reading as "fine".
+STATUS_BADGE = {
+    ENGINE[grade]: f":{colour}-badge[{label}]"
+    for grade, colour, label in (
+        (Provenance.MEASURED, "green", "Sourced"),
+        (Provenance.DERIVED, "green", "Derived"),
+        (Provenance.CALIBRATED, "orange", "Calibration choice"),
+        (Provenance.ESTIMATED, "orange", "Estimate"),
+        (Provenance.PLACEHOLDER, "gray", "Placeholder"),
+    )
+}
+
+#: This page explains the engine's grades at length; the cell catalogue
+#: gives a one-line gloss of the same five (cognisom/provenance.MEANING).
+#: Two registers for two audiences is deliberate. Two independently
+#: hand-written key sets was not, so these are keyed off the enum.
+STATUS_MEANING = {
+    ENGINE[grade]: text
+    for grade, text in (
+        (Provenance.MEASURED,
+         "taken directly from a published measurement, with that paper's "
+         "range"),
+        (Provenance.DERIVED,
+         "computed from sourced numbers by a stated model, not fitted"),
+        (Provenance.CALIBRATED,
+         "chosen so a mechanism reproduces a measured behaviour; the "
+         "choice is the model's, the behaviour is not"),
+        (Provenance.ESTIMATED,
+         "no measurement found; a plausible value inside a stated range, "
+         "labelled so it is never mistaken for one"),
+        (Provenance.PLACEHOLDER, "a stand-in, pending evidence"),
+    )
+}
+
+
 MODULES: Tuple[ModuleRow, ...] = (
     ModuleRow(
         "cellular", "Cells",
@@ -474,12 +520,20 @@ def kill_rows() -> List[Dict[str, object]]:
 
 
 def status_counts() -> Dict[str, int]:
-    """How many kill-path numbers sit at each provenance status."""
+    """How many kill-path numbers sit at each provenance status.
+
+    Ordered most to least trustworthy, which is the order the page shows
+    them in. The page used to call ``sorted()`` on these keys, so the
+    public legend ran alphabetically by the engine's own spelling --
+    "ESTIMATE, calibration-choice, derived, sourced" -- an order that
+    means nothing to a reader and reversed the one the cells page used.
+    A grade with no numbers at it is left out rather than shown as zero.
+    """
     counts: Dict[str, int] = {}
     for row in kill_rows():
         key = str(row["Status"])
         counts[key] = counts.get(key, 0) + 1
-    return counts
+    return {word: counts[word] for word in ENGINE_ORDER if word in counts}
 
 
 def validation_rows() -> List[Dict[str, str]]:

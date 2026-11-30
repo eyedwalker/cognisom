@@ -104,19 +104,17 @@ import math
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
+from cognisom.provenance import ProvenancedValue
 
-@dataclass(frozen=True)
-class KillParameter:
-    """A number on the kill path, and what stands behind it."""
-    value: float
-    low: float
-    high: float
-    status: str          # 'sourced', 'derived' or 'ESTIMATE'
-    source: str
 
-    def as_dict(self) -> Dict[str, object]:
-        return {'value': self.value, 'range': (self.low, self.high),
-                'status': self.status, 'source': self.source}
+class KillParameter(ProvenancedValue):
+    """A number on the kill path, and what stands behind it.
+
+    Fields, validation and ``as_dict`` come from
+    ``cognisom.provenance.ProvenancedValue``. This class was one of
+    three byte-identical copies, none of which checked that its
+    ``status`` was a word the project had agreed on.
+    """
 
 
 _WEIGELIN = "Weigelin 2021, PMID 34471116"

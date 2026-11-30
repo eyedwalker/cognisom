@@ -70,6 +70,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+from cognisom.provenance import Provenance, check, coerce
+
 #: Half-distance for a BOLUS-dosed, tissue-sequestered drug, in um.
 #: Doxorubicin. Not a property of tumours in general and not this
 #: platform's drug -- see the module docstring before using it.
@@ -145,13 +147,21 @@ class DrugPenetration:
 
     #: None means uniform exposure: every cell sees the plasma level.
     half_distance_um: Optional[float]
-    status: str          # 'sourced', 'derived' or 'ESTIMATE'
+    #: One of the words in cognisom/provenance.py. Validated below; the
+    #: comment here used to be the only thing saying what was allowed.
+    status: str
     source: str
 
     def __post_init__(self) -> None:
+        check(self.status, self.source, type(self).__name__)
         if self.half_distance_um is not None and self.half_distance_um <= 0.0:
             raise ValueError(
                 "a half-distance must be positive; None means uniform")
+
+    @property
+    def grade(self) -> Provenance:
+        """The canonical grade, whatever spelling ``status`` uses."""
+        return coerce(self.status)
 
     @property
     def is_uniform(self) -> bool:

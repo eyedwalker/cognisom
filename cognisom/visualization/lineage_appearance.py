@@ -116,6 +116,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Optional, Tuple
 
+from cognisom.provenance import Provenance
+
 log = logging.getLogger(__name__)
 
 Colour = Tuple[float, float, float]
@@ -308,12 +310,12 @@ def is_citation(size_source: Optional[str]) -> bool:
     rest = rest.strip()
     if head != "radius_um" or not rest:
         return False
-    try:
-        from cognisom.library.parameters import Provenance
-        grades = {p.value for p in Provenance}
-    except Exception:                                # noqa: BLE001
-        grades = {"placeholder", "estimated", "calibrated", "derived", "measured"}
-    return rest.lower() not in grades
+    # cognisom.provenance imports nothing from cognisom, so there is no
+    # import to guard here and no reason to keep a hand-written copy of
+    # the grades as a fallback -- that copy was a sixth declaration of the
+    # vocabulary, and it would have gone stale the first time a grade was
+    # added.
+    return rest.lower() not in {grade.value for grade in Provenance}
 
 
 def _normalise(token: Any) -> str:

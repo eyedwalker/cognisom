@@ -44,8 +44,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-#: Status vocabulary, shared with dashboard/cell_catalog.py.
-STATUSES = ("measured", "derived", "estimate", "model choice", "placeholder")
+from cognisom.provenance import DISPLAY_ORDER, coerce
+
+#: Status vocabulary. Defined once for the whole project in
+#: cognisom/provenance.py -- this used to be a hand-written tuple whose
+#: comment claimed it was "shared with dashboard/cell_catalog.py", a file
+#: it did not import and which kept its own copy.
+STATUSES = DISPLAY_ORDER
 
 
 @dataclass(frozen=True)
@@ -58,8 +63,9 @@ class Quantity:
     source: str
 
     def __post_init__(self) -> None:
-        if self.status not in STATUSES:
-            raise ValueError(f"unknown status {self.status!r}")
+        # Raises on a word the project has not agreed on, which is how a
+        # sixth vocabulary gets caught instead of quietly spreading.
+        coerce(self.status)
 
 
 @dataclass(frozen=True)

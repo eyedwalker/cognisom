@@ -30,20 +30,21 @@ import io
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from cognisom.provenance import DISPLAY, DISPLAY_ORDER, MEANING, display
+
 #: Status vocabulary, most to least trustworthy, with what each means.
+#: Both come from cognisom/provenance.py, where the project's one
+#: provenance enum lives; this file used to hand-write the five words and
+#: their meanings, and modules/signalling.py hand-wrote the same five
+#: again. Note the order: a "model choice" now sorts ABOVE an "estimate",
+#: because it is constrained by an observable it must name, whereas an
+#: estimate is a judgement. The old insertion order here had it the other
+#: way round by accident.
 STATUS_MEANING: Dict[str, str] = {
-    "measured": "Taken from a published measurement, cited.",
-    "derived": "Computed from published measurements, cited.",
-    "estimate": "A judgement inside a published range, or with no "
-                "measurement behind its magnitude. Labelled as such in "
-                "the code.",
-    "model choice": "A construct of the model with no biological "
-                    "counterpart to measure (a sensing radius, a "
-                    "compressed clock). Chosen, not sourced.",
-    "placeholder": "No usable value yet; a default stands in.",
+    DISPLAY[grade]: text for grade, text in MEANING.items()
 }
 
-STATUS_ORDER: Tuple[str, ...] = tuple(STATUS_MEANING)
+STATUS_ORDER: Tuple[str, ...] = DISPLAY_ORDER
 
 
 @dataclass(frozen=True)
@@ -147,9 +148,14 @@ def _contact_status(note: str) -> str:
 
 
 def _kill_status(status: str) -> str:
-    return {"sourced": "measured", "derived": "derived",
-            "ESTIMATE": "estimate",
-            "calibration-choice": "model choice"}[status]
+    """Translate an engine status into the reader-facing label.
+
+    This was a literal dict here, and it was the only place in the
+    project that knew 'calibration-choice' existed -- the engine file
+    using that word still documented three statuses, not four. The
+    mapping now lives beside the enum, so adding a grade is one edit.
+    """
+    return display(status)
 
 
 def build_catalog() -> List[CellEntry]:

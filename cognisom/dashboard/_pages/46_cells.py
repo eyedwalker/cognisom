@@ -18,17 +18,26 @@ from cognisom.dashboard.cell_catalog import (
     NOT_CELLS, STATUS_MEANING, STATUS_ORDER, build_catalog, status_counts,
 )
 from cognisom.dashboard.page_config import safe_set_page_config
+from cognisom.provenance import DISPLAY, Provenance
 from cognisom.modules import signalling
 
 safe_set_page_config(page_title="Cognisom | The cells",
                      page_icon="\U0001f9ec", layout="wide")
 
+#: One badge per grade, keyed by the reader-facing label. Built from the
+#: enum rather than hand-written, so a new grade cannot reach this page
+#: without a badge -- the keys used to be five string literals here and
+#: five more on the methods page.
+_COLOUR = {
+    Provenance.MEASURED: "green",
+    Provenance.DERIVED: "green",
+    Provenance.CALIBRATED: "blue",
+    Provenance.ESTIMATED: "orange",
+    Provenance.PLACEHOLDER: "gray",
+}
 _BADGE = {
-    "measured": ":green-badge[Measured]",
-    "derived": ":green-badge[Derived]",
-    "estimate": ":orange-badge[Estimate]",
-    "model choice": ":blue-badge[Model choice]",
-    "placeholder": ":gray-badge[Placeholder]",
+    DISPLAY[grade]: f":{colour}-badge[{DISPLAY[grade].capitalize()}]"
+    for grade, colour in _COLOUR.items()
 }
 
 

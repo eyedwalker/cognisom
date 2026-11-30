@@ -183,22 +183,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+from cognisom.provenance import ProvenancedValue
+
 _CHEN = "Chen 2005, PMID 15623559"
 _THOMAS = "Thomas & Massague 2005, PMID 16286245"
 
 
-@dataclass(frozen=True)
-class TregParameter:
-    """A number in the Treg suppression model, and what stands behind it."""
-    value: float
-    low: float
-    high: float
-    status: str          # 'sourced', 'derived' or 'ESTIMATE'
-    source: str
+class TregParameter(ProvenancedValue):
+    """A number in the Treg suppression model, and what stands behind it.
 
-    def as_dict(self) -> Dict[str, object]:
-        return {'value': self.value, 'range': (self.low, self.high),
-                'status': self.status, 'source': self.source}
+    Fields, validation and ``as_dict`` come from
+    ``cognisom.provenance.ProvenancedValue``. This class was one of
+    three byte-identical copies, none of which checked that its
+    ``status`` was a word the project had agreed on.
+    """
 
 
 #: Treg-per-effector ratio at which cytolytic function is gone.

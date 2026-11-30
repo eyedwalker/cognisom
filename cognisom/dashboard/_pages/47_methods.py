@@ -33,7 +33,7 @@ import os
 import streamlit as st
 
 from cognisom.dashboard.methods import (
-    CHANGES, LIMITATIONS, MODULES, NARRATIVE, OFF, REPORTS_ONLY,
+    CHANGES, STATUS_BADGE, STATUS_MEANING, LIMITATIONS, MODULES, NARRATIVE, OFF, REPORTS_ONLY,
     WIRING_MEANING, kill_rows, modules_by_wiring, signal_rows,
     status_counts, validation_rows,
 )
@@ -50,18 +50,6 @@ _WIRING_BADGE = {
     OFF: ":gray-badge[Off by default]",
 }
 
-#: Kill-path provenance vocabulary, from KillParameter. An unknown
-#: status falls back to a grey badge carrying the raw word rather than
-#: being dropped, so a new label shows up on the page instead of
-#: silently reading as "fine".
-_STATUS_BADGE = {
-    "sourced": ":green-badge[Sourced]",
-    "derived": ":green-badge[Derived]",
-    "calibration-choice": ":orange-badge[Calibration choice]",
-    "ESTIMATE": ":orange-badge[Estimate]",
-    "placeholder": ":gray-badge[Placeholder]",
-}
-
 #: capabilities.py's vocabulary, matching the roadmap page's badges so a
 #: reader who has seen one table reads the other the same way.
 _CAPABILITY_BADGE = {
@@ -72,20 +60,6 @@ _CAPABILITY_BADGE = {
 
 #: What each one means, since "derived" and "calibration choice" are not
 #: self-explanatory and the difference is the whole point of the table.
-_STATUS_MEANING = {
-    "sourced": "taken directly from a published measurement, with that "
-               "paper's range",
-    "derived": "computed from sourced numbers by a stated model, not "
-               "fitted",
-    "calibration-choice": "chosen so a mechanism reproduces a measured "
-                          "behaviour; the choice is the model's, the "
-                          "behaviour is not",
-    "ESTIMATE": "no measurement found; a plausible value inside a stated "
-                "range, labelled so it is never mistaken for one",
-    "placeholder": "a stand-in, pending evidence",
-}
-
-
 def _link(path: str) -> str:
     return f"[`{path}`]({REPO}{path})"
 
@@ -217,17 +191,17 @@ st.markdown(
     "honest state of the model:"
 )
 cols = st.columns(max(len(counts), 1))
-for col, (status, n) in zip(cols, sorted(counts.items())):
+for col, (status, n) in zip(cols, counts.items()):
     col.metric(status.capitalize(), n)
 st.markdown("\n".join(
-    f"- {_STATUS_BADGE.get(s, ':gray-badge[' + s + ']')} "
-    f"— {_STATUS_MEANING.get(s, 'no description for this label')}"
-    for s in sorted(counts)))
+    f"- {STATUS_BADGE.get(s, ':gray-badge[' + s + ']')} "
+    f"— {STATUS_MEANING.get(s, 'no description for this label')}"
+    for s in counts))
 
 lines = ["| Parameter | Value | Plausible range | Where it comes from |",
          "|---|---|---|---|"]
 for row in kills:
-    badge = _STATUS_BADGE.get(str(row["Status"]),
+    badge = STATUS_BADGE.get(str(row["Status"]),
                               f":gray-badge[{row['Status']}]")
     lines.append(
         f"| {badge}<br>**{_cell(str(row['Parameter']))}** | "

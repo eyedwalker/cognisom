@@ -29,10 +29,12 @@ from pathlib import Path
 import pytest
 
 from cognisom.dashboard.methods import (
-    CHANGES, LIMITATIONS, MODULES, NARRATIVE, OFF, REPORTS_ONLY, WIRING,
+    CHANGES, STATUS_BADGE, STATUS_MEANING, LIMITATIONS, MODULES, NARRATIVE, OFF, REPORTS_ONLY, WIRING,
     cited_paths, kill_rows, modules_by_wiring, signal_rows, status_counts,
     validation_rows,
 )
+
+from cognisom.provenance import ENGINE, ENGINE_ORDER, Provenance
 
 REPO = Path(__file__).resolve().parent.parent
 PAGES = REPO / "cognisom" / "dashboard" / "_pages"
@@ -296,13 +298,50 @@ def test_every_provenance_label_the_engine_uses_is_explained():
     meaning on the page, and rendered as a grey word a reader would
     skim past. The page falls back rather than crashing, so only a test
     catches it.
+
+    This used to grep the page's source for a quoted literal, which was
+    a proxy for the real question and stopped being even that once the
+    badge keys were derived from the provenance enum rather than retyped.
+    It now asks the maps directly, which is also why they live in
+    ``methods.py`` and not in the page.
     """
-    page = METHODS.read_text()
     for status in status_counts():
-        assert f'"{status}"' in page, (
+        assert status in STATUS_BADGE, (
             f"the kill path uses the provenance label {status!r} and the "
-            "methods page neither badges nor explains it, so it renders "
-            "as a grey word with no meaning attached")
+            "methods page has no badge for it, so it renders as a grey "
+            "word")
+        assert status in STATUS_MEANING, (
+            f"the kill path uses the provenance label {status!r} and the "
+            "methods page never says what it means")
+        assert STATUS_MEANING[status].strip(), status
+
+
+def test_the_provenance_split_is_ordered_most_trustworthy_first():
+    """The page shows these as a row of metrics and then a legend.
+
+    Both iterate ``status_counts()`` directly now. The page used to sort
+    the keys alphabetically, which put ESTIMATE first and sourced last --
+    the reverse of what the cells page showed for the same five grades.
+    """
+    order = list(status_counts())
+    expected = [w for w in ENGINE_ORDER if w in set(order)]
+    assert order == expected, (
+        f"status_counts() must come back in rank order, got {order}")
+    assert order[0] == ENGINE[Provenance.MEASURED], (
+        "the best-evidenced grade leads the public split")
+
+
+def test_the_page_badges_and_explains_the_same_set_of_labels():
+    """Two maps, independently written, used side by side in one line.
+
+    The page renders ``badge + meaning`` together, so a label present in
+    one map and absent from the other produces half a row.
+    """
+    assert set(STATUS_BADGE) == set(STATUS_MEANING)
+    unknown = [s for s in STATUS_BADGE if s not in ENGINE.values()]
+    assert not unknown, (
+        f"these are badged but are not spellings the engine uses: {unknown}; "
+        "the keys come from cognisom.provenance.ENGINE")
 
 
 def test_the_provenance_split_still_admits_estimates():

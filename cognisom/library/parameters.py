@@ -117,55 +117,28 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from ..provenance import (
+    PUBLICATION_GRADE, RANK, SIMULATION_GRADE, Provenance)
 from .models import BioEntity, EntityType
 
 # Key under which the provenance sidecar is stored on an entity.
 PROVENANCE_KEY = "parameter_provenance"
 
 
-class Provenance(str, Enum):
-    """How a parameter value was arrived at, worst to best."""
-
-    PLACEHOLDER = "placeholder"
-    ESTIMATED = "estimated"
-    #: Fitted so that the model reproduces a stated observable. Not a
-    #: measurement of the quantity itself -- nobody measures "the
-    #: per-contact kill probability of a CD8 T cell", because it is an
-    #: abstraction over a process -- but not a guess either, because it is
-    #: constrained by something real. Without this grade such values sit
-    #: as placeholders forever, counted as missing citations that no
-    #: database will ever supply.
-    CALIBRATED = "calibrated"
-    DERIVED = "derived"
-    MEASURED = "measured"
-
-
-# Ascending quality. Used for comparisons and for picking the better of
-# two competing values for the same parameter.
-_PROVENANCE_RANK: Dict[Provenance, int] = {
-    Provenance.PLACEHOLDER: 0,
-    Provenance.ESTIMATED: 1,
-    Provenance.CALIBRATED: 2,
-    Provenance.DERIVED: 3,
-    Provenance.MEASURED: 4,
-}
-
-#: Provenance levels a simulation may legitimately consume.
-SIMULATION_GRADE = frozenset(
-    {Provenance.ESTIMATED, Provenance.CALIBRATED, Provenance.DERIVED,
-     Provenance.MEASURED}
-)
-
-#: The stricter bar: values defensible in a paper or a patent filing.
-#: Defensible in a paper. A calibrated value qualifies only because it is
-#: required to name the observable it was fitted to, which is the thing a
-#: reviewer would ask for.
-PUBLICATION_GRADE = frozenset(
-    {Provenance.CALIBRATED, Provenance.DERIVED, Provenance.MEASURED}
-)
+# The provenance vocabulary is defined once, for the whole project, in
+# cognisom/provenance.py -- the engine, the signalling inventory, the AR
+# pathway and the cell catalogue all grade their numbers against the same
+# enum, and the legacy spellings ('sourced', 'ESTIMATE',
+# 'calibration-choice') are aliases of it. It used to be defined here and
+# re-invented in five other places; see that module's docstring for what
+# that cost. Re-exported under the names this module has always used, so
+# a reader of a ParameterSpec sees the vocabulary where it is consumed.
+#:
+#: Ascending quality. Used for comparisons and for picking the better of
+#: two competing values for the same parameter.
+_PROVENANCE_RANK = RANK
 
 
 @dataclass

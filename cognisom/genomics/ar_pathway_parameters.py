@@ -45,8 +45,14 @@ import math
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+from cognisom.provenance import check
+
 #: Statuses, the same vocabulary kill_calibration uses, so the methods
-#: page can count numbers from both in one table.
+#: page can count numbers from both in one table. The words are the
+#: engine's spellings of the project's one provenance enum, which lives in
+#: cognisom/provenance.py; they are aliases of 'measured', 'derived' and
+#: 'estimated' there. This file and the engine used to declare the three
+#: separately and claim in a comment that they matched.
 SOURCED = "sourced"
 DERIVED = "derived"
 ESTIMATE = "ESTIMATE"
@@ -71,12 +77,14 @@ class PathwayParameter:
     note: str = ""
 
     def __post_init__(self) -> None:
+        # The project-wide check. This file's own version of it is where
+        # the pattern came from, so the message is preserved: a grade with
+        # nothing written beside it is a label, not evidence.
+        check(self.status, self.source, self.name)
         if self.status not in STATUSES:
-            raise ValueError(f"unknown status {self.status!r} for {self.name}")
-        if not self.source:
             raise ValueError(
-                f"{self.name} has no source text; an ESTIMATE must still "
-                "say what it was estimated from or that it was not")
+                f"{self.status!r} is a valid provenance but not one of this "
+                f"module's {STATUSES}; use the engine's spelling for {self.name}")
 
     @property
     def half_life_hours(self) -> Optional[float]:
