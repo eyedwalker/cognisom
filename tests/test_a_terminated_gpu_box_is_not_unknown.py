@@ -130,6 +130,16 @@ def test_only_gpu_connector_hardcodes_an_instance_id():
     interns short strings: two separate hardcoded copies of the same
     literal compare equal and even identical, and would pass a value
     check while remaining two copies.
+
+    The scan also used to require ``"GPU_INSTANCE_ID" in line``, which
+    made it blind to the very shape it exists to catch. A call site reads
+    ``ec2.stop_instances(InstanceIds=["i-0ac9..."])`` and never mentions
+    the setting, so eight such lines across three files passed this test
+    while naming the terminated box directly -- and because they bypassed
+    the module constant, exporting GPU_INSTANCE_ID moved gpu_connector
+    onto a live instance and left the orchestrator and two dashboard
+    pages still asking about a box that no longer exists. Matching the id
+    alone is what makes the property the test's name claims actually hold.
     """
     import os
     import re
@@ -150,11 +160,11 @@ def test_only_gpu_connector_hardcodes_an_instance_id():
                 continue
             with open(full, encoding="utf-8", errors="replace") as handle:
                 for number, line in enumerate(handle, 1):
-                    if pattern.search(line) and "GPU_INSTANCE_ID" in line:
+                    if pattern.search(line):
                         offenders.append(f"{os.path.relpath(full, root)}:{number}")
     assert not offenders, (
-        "these set GPU_INSTANCE_ID to a hardcoded instance id instead of "
-        f"importing it from gpu_connector: {offenders}")
+        "these name an EC2 instance id literally instead of importing "
+        f"GPU_INSTANCE_ID from gpu_connector: {offenders}")
 
 
 def test_only_the_configured_instance_is_ever_asked_about(boto3_stub):

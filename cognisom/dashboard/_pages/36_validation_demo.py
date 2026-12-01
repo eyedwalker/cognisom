@@ -674,10 +674,11 @@ with tab_giab:
 
         # Check if VCF already exists
         import boto3
+        from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
         ssm = boto3.client("ssm", region_name="us-west-2")
         try:
             resp = ssm.send_command(
-                InstanceIds=["i-0ac9eb88c1b046163"],
+                InstanceIds=[GPU_INSTANCE_ID],
                 DocumentName="AWS-RunShellScript",
                 Parameters={"commands": [
                     "ls -lh /opt/cognisom/jobs/giab_benchmark/NA12878*.{bam,vcf} 2>/dev/null || echo 'No outputs yet'",
@@ -687,7 +688,7 @@ with tab_giab:
             cmd_id = resp["Command"]["CommandId"]
             import time as _t
             _t.sleep(5)
-            result = ssm.get_command_invocation(CommandId=cmd_id, InstanceId="i-0ac9eb88c1b046163")
+            result = ssm.get_command_invocation(CommandId=cmd_id, InstanceId=GPU_INSTANCE_ID)
             st.code(result.get("StandardOutputContent", ""), language="text")
         except Exception as e:
             st.error(f"Status check failed: {e}")
@@ -995,9 +996,10 @@ with tab_compare:
         if st.button("Check GPU Benchmark", key="check_sm"):
             try:
                 import boto3
+                from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
                 ssm = boto3.client("ssm", region_name="us-west-2")
                 resp = ssm.send_command(
-                    InstanceIds=["i-0ac9eb88c1b046163"],
+                    InstanceIds=[GPU_INSTANCE_ID],
                     DocumentName="AWS-RunShellScript",
                     Parameters={"commands": [
                         "cat /opt/cognisom/benchmark/giab_run.log 2>/dev/null | tail -5",
@@ -1009,7 +1011,7 @@ with tab_compare:
                 import time as _t
                 _t.sleep(5)
                 result = ssm.get_command_invocation(
-                    CommandId=cmd_id, InstanceId="i-0ac9eb88c1b046163")
+                    CommandId=cmd_id, InstanceId=GPU_INSTANCE_ID)
                 st.code(result.get("StandardOutputContent", ""), language="text")
             except Exception as e:
                 st.error(f"Error: {e}")

@@ -374,9 +374,10 @@ class CognisomOrchestrator:
 
         # Wait for instance to be ready (not Kit, just SSH/SSM)
         import boto3
+        from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
         ec2 = boto3.client("ec2", region_name="us-west-2")
         waiter = ec2.get_waiter("instance_status_ok")
-        waiter.wait(InstanceIds=["i-0ac9eb88c1b046163"])
+        waiter.wait(InstanceIds=[GPU_INSTANCE_ID])
 
         return {"state": "started"}
 
@@ -672,8 +673,9 @@ class CognisomOrchestrator:
         """Stop GPU instance."""
         try:
             import boto3
+            from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
             ec2 = boto3.client("ec2", region_name="us-west-2")
-            ec2.stop_instances(InstanceIds=["i-0ac9eb88c1b046163"])
+            ec2.stop_instances(InstanceIds=[GPU_INSTANCE_ID])
             return {"state": "stopping"}
         except Exception as e:
             return {"state": "stop_failed", "error": str(e)}

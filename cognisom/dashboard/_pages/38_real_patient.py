@@ -536,10 +536,11 @@ with tab_monitor:
         if st.button("Check GPU Status", type="primary", use_container_width=True) and ssm_cmd:
             try:
                 import boto3
+                from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
                 ssm_client = boto3.client("ssm", region_name="us-west-2")
                 r = ssm_client.get_command_invocation(
                     CommandId=ssm_cmd,
-                    InstanceId="i-0ac9eb88c1b046163",
+                    InstanceId=GPU_INSTANCE_ID,
                 )
                 cmd_status = r["Status"]
                 output = r.get("StandardOutputContent", "")
@@ -837,8 +838,9 @@ with tab_monitor:
         # Also show GPU instance state
         try:
             import boto3
+            from cognisom.infrastructure.gpu_connector import GPU_INSTANCE_ID
             ec2 = boto3.client("ec2", region_name="us-west-2")
-            resp = ec2.describe_instances(InstanceIds=["i-0ac9eb88c1b046163"])
+            resp = ec2.describe_instances(InstanceIds=[GPU_INSTANCE_ID])
             gpu_state = resp["Reservations"][0]["Instances"][0]["State"]["Name"]
             instance_type = resp["Reservations"][0]["Instances"][0]["InstanceType"]
             st.caption(f"GPU Instance: **{gpu_state}** ({instance_type}, L40S 48GB)")
