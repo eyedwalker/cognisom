@@ -487,16 +487,22 @@ with tab_compliance:
 
     # Non-Device CDS
     checker = NonDeviceCDSChecker()
-    result = checker.check_all()
+    result = checker.declared_classification()
     with st.expander("Non-Device CDS Criteria (21st Century Cures Act)"):
-        if result["all_criteria_met"]:
-            st.success(f"Classification: {result['classification']}")
-        else:
-            st.error("One or more criteria NOT met")
+        # A declaration, so it is shown as one. This used to render a green
+        # success banner and four ticks off four hardcoded literals, which
+        # read as a verification the software had performed.
+        st.info(f"Classification: {result['classification']}")
+        st.caption(
+            f"Basis: {result['basis']}. Each criterion below is a position "
+            "taken by the manufacturer with its reasoning stated, not a "
+            "result computed from this software."
+        )
+        if not result["all_criteria_asserted"]:
+            st.warning("One or more criteria are not asserted.")
 
         for criterion in result["criteria"]:
-            status_icon = "✅" if criterion["status"] == "PASS" else "❌"
-            st.markdown(f"{status_icon} **Criterion {criterion['id']}:** {criterion['text']}")
+            st.markdown(f"**Criterion {criterion['id']} ({criterion['status'].title()}):** {criterion['text']}")
             st.caption(criterion["rationale"])
 
     # 7-Step Framework
