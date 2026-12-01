@@ -15,7 +15,14 @@ Key Features:
 - Automatic species partitioning based on copy number
 - Dynamic repartitioning as populations change
 - GPU-accelerated ODE and SSA components
-- Coupling terms for reactions spanning partitions
+- Partitions share one state array, so each half's rates see the other's
+  current values. NOT coupling terms for reactions spanning partitions:
+  `_step_hybrid_cpu` takes an ODE step over the fast species and then an
+  SSA step over the slow ones, sequentially and over disjoint index sets.
+  That is Lie-Trotter operator splitting. Haseltine-Rawlings proper also
+  carries the slow reactions' expected flux into the fast subsystem and
+  integrates the slow propensities along the fast trajectory, and neither
+  of those is implemented here.
 - Batched simulation of cell populations
 
 Usage::

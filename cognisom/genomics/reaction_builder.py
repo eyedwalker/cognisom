@@ -214,7 +214,10 @@ def library_ar_system() -> "EntityODESystem":
     the engine has one AR pathway. ``gpu.ode_solver.ODESystem.
     ar_signaling_pathway`` is a literal-parameter stand-in kept for the
     solver's own tests; it is not the pathway and its constants (k_bind
-    100, K_psa 10) are not the library's (3.6, 0.5).
+    100, K_psa 10) are not the library's (3.6, 130). K_psa is the apparent
+    ARE dissociation constant above, not the 0.5 nM AR-DNA affinity this
+    docstring used to quote -- see AR_ARE_APPARENT_KD_NM for why the two
+    are different quantities.
     """
     import contextlib
     import io

@@ -360,6 +360,19 @@ class TissueScaleConfig:
     #: rather than a stability requirement: per-voxel uptake is operator-split
     #: and carries an error of order k*dt, measured at 0.71% with one substep
     #: and 0.14% with five.
+    #:
+    #: Those percentages are of the FIELD, and reading them as an accuracy is
+    #: the mistake this comment used to invite. What an oxygen field is for is
+    #: the DEPLETION, and at the configured consumption rate the true depletion
+    #: is 4.77e-06 against a field of 0.21 -- so an error worth 0.71% of the
+    #: field is three hundred times the whole quantity of interest. Measured
+    #: against an exact Newton solve of the same operator, the stepped scheme
+    #: settles at a depletion of 1.49e-03 where the truth is 4.77e-06: over by
+    #: 312x, while every voxel still sits inside 0.71% of arterial and the
+    #: field still looks almost uniform. More substeps do not rescue it --
+    #: reaching 10% of the true depletion needs about 7,000 per engine step.
+    #: Use the steady-state solver instead (steady_state on the field config,
+    #: with steady_interval below); see cognisom/gpu/steady_diffusion.py.
     implicit_diffusion: bool = True
     mechanics_substeps: int = 10       # per main step
 
