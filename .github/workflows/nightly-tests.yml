@@ -105,17 +105,29 @@ jobs:
 
   # ── The curated values, against their source ───────────────────────
   # Separate from the full suite ON PURPOSE. This job asks a question
-  # about our DATA -- does a stored parameter still match the BioNumbers
-  # record it cites -- and the answer depends on a host we do not run.
-  # Sharing a verdict with the full suite meant one slow night from
-  # Harvard looked identical to a broken engine.
+  # about our DATA -- does a stored parameter still match the record it
+  # cites -- and the answer depends on hosts we do not run. Sharing a
+  # verdict with the full suite meant one slow night from Harvard looked
+  # identical to a broken engine.
   #
-  # It cannot go red merely because the host is unreachable: the tests
-  # skip on a transport error and fail only when the source ANSWERS and
-  # disagrees. Measured 2026-11-28: the host is up (TCP in 0.05 s) but a
-  # record page does not answer within 35 s and it sits behind Imperva,
-  # so a skipped run here is the expected state while that lasts, and a
-  # FAILED run is a real drift worth reading.
+  # It cannot go red merely because a host is unreachable: the tests skip
+  # on a transport error or a 5xx and fail only when the source ANSWERS
+  # and disagrees.
+  #
+  # TWO sources now, and they behave very differently.
+  #
+  # BioNumbers (52 stored values, 12 re-fetched): measured 2026-11-28 the
+  # host is up (TCP in 0.05 s) but a record page does not answer within
+  # 35 s and it sits behind Imperva, so a SKIPPED run is the expected
+  # state while that lasts.
+  #
+  # UniProt (267 stored values, all of them, over 123 records): a public
+  # REST endpoint that answers reliably -- a full pass takes ~70 s. So a
+  # skip here is NOT routine and is worth looking at, and a failure is a
+  # stored number that no longer matches its record. One difference from
+  # the BioNumbers tests on purpose: a 404 for a cited record is a HARD
+  # FAILURE there, not a skip, because a citation that no longer resolves
+  # is the finding, not an outage.
   curation-refetch:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -130,7 +142,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Re-fetch a sample of cited records from BioNumbers
+      - name: Re-fetch the cited records from UniProt and BioNumbers
         run: |
           python -m pytest -m network --run-network \
             --tb=short -q -rs -p no:cacheprovider

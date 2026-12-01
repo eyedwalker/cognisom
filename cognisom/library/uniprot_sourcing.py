@@ -47,7 +47,15 @@ from .proteins import NOT_A_SINGLE_PROTEIN, candidate_symbols, gene_symbol_for
 log = logging.getLogger(__name__)
 
 BASE_URL = "https://rest.uniprot.org/uniprotkb"
-FIELDS = "accession,protein_name,sequence,ft_chain,ft_signal,ft_propep"
+#: ``gene_names`` is not read when a value is written -- the symbol is
+#: already known by then, because it is what resolved the accession. It is
+#: requested so that a LATER re-fetch can confirm the accession still names
+#: that gene without a second search round trip. That is the check in
+#: test_uniprot_reverification, and the failure it guards against -- a real
+#: citation attached to the wrong molecule -- is the one this module exists
+#: to avoid.
+FIELDS = ("accession,gene_names,protein_name,sequence,"
+          "ft_chain,ft_signal,ft_propep")
 
 #: Average residue masses in daltons. The free N- and C-termini add a water.
 #: These reproduce UniProt's own reported mass to within a dalton, which is
