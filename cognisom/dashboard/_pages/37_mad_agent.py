@@ -615,7 +615,21 @@ with tab_study:
             st.metric("Patients Analyzed", study_results.n_patients)
         with c2:
             if conc:
-                st.metric("Biomarker Concordance", f"{conc.biomarker_concordance_rate:.0%}")
+                # The all-patient rate is floored by the biomarker-negative
+                # share, because those patients count as concordant whatever
+                # was recommended. The evaluable rate is the one that can move.
+                st.metric(
+                    "Biomarker Concordance",
+                    f"{conc.biomarker_concordance_rate_evaluable:.0%}",
+                    help=(
+                        f"Over the {conc.biomarker_evaluable} patients carrying a "
+                        "strong biomarker (DNA-repair defect or high TMB), which are "
+                        "the only ones this measure can discriminate. Across all "
+                        f"patients it reads {conc.biomarker_concordance_rate:.0%}, "
+                        "but that figure cannot fall below the biomarker-negative "
+                        "share of the cohort."
+                    ),
+                )
         with c3:
             if conc:
                 st.metric("Unanimous Rate", f"{conc.unanimous_rate:.0%}")

@@ -60,6 +60,17 @@ class PatientStudyResult:
     actual_tmb_high: bool = False
     has_hrd: bool = False
     has_brca: bool = False
+
+    maf_hrd_truth: Optional[bool] = None
+    """HRD ground truth read straight from the MAF, or None if unavailable.
+
+    Independent of every pipeline stage being measured, unlike `has_brca`
+    and `has_hrd`, which are both derived from the parsed profile. Scoring
+    HRD against `has_brca` cannot fail: BRCA1/BRCA2 are themselves members
+    of the repair-gene set behind `has_hrd`, so a BRCA-positive patient
+    always satisfies the prediction.
+    """
+
     predicted_parp_candidate: bool = False
     actual_received_parp: bool = False
     has_ar_mutation: bool = False
@@ -102,7 +113,27 @@ class ConcordanceMetrics:
     treatment_concordant: int = 0
     biomarker_concordant: int = 0
     treatment_concordance_rate: float = 0.0
+
     biomarker_concordance_rate: float = 0.0
+    """Concordant patients / all patients, and it has a FLOOR.
+
+    `_check_biomarker_concordance` returns True for every patient with
+    neither a DNA-repair defect nor a high TMB, on the reasoning that
+    there is no biomarker to contradict. That is a fair definition of
+    "no contradiction", but it means this rate cannot fall below the
+    biomarker-negative share of the cohort -- roughly three quarters of
+    SU2C, on the 95-of-429 HRD figure. A board that recommended the empty
+    string for all 429 patients would still publish about 75% here. Read
+    `biomarker_concordance_rate_evaluable` beside it, which is taken only
+    over the patients this metric can actually discriminate.
+    """
+
+    biomarker_evaluable: int = 0
+    """Patients carrying a strong biomarker, so the denominator above."""
+
+    biomarker_concordance_rate_evaluable: float = 0.0
+    """Concordant / patients with a strong biomarker. No floor: a wrong
+    recommendation for a biomarker-positive patient lowers it."""
 
     # Per-biomarker concordance
     parp_concordance: float = 0.0
@@ -122,6 +153,9 @@ class ConcordanceMetrics:
             "total_patients": self.total_patients,
             "treatment_concordance_rate": round(self.treatment_concordance_rate, 4),
             "biomarker_concordance_rate": round(self.biomarker_concordance_rate, 4),
+            "biomarker_evaluable": self.biomarker_evaluable,
+            "biomarker_concordance_rate_evaluable": round(
+                self.biomarker_concordance_rate_evaluable, 4),
             "parp_concordance": round(self.parp_concordance, 4),
             "checkpoint_concordance": round(self.checkpoint_concordance, 4),
             "ar_concordance": round(self.ar_concordance, 4),
@@ -300,6 +334,7 @@ class MADStudy:
             return PatientStudyResult(
                 patient_id=su2c_patient.patient_id,
                 actual_treatment=su2c_patient.chemo_regimen,
+                maf_hrd_truth=False,
             )
 
         # Build full patient profile via existing pipeline
@@ -363,6 +398,7 @@ class MADStudy:
             actual_tmb_high=su2c_patient.tmb >= 10.0 if su2c_patient.tmb > 0 else False,
             has_hrd=profile.has_dna_repair_defect,
             has_brca="BRCA1" in profile.affected_genes or "BRCA2" in profile.affected_genes,
+            maf_hrd_truth=SU2CFileValidator.maf_hrd_ground_truth(su2c_patient),
             predicted_parp_candidate=profile.has_dna_repair_defect,
             has_ar_mutation=profile.has_ar_mutation,
             treatment_concordant=treatment_concordant,
@@ -383,9 +419,32 @@ class MADStudy:
         treatment_concordant = sum(1 for r in results if r.treatment_concordant)
         biomarker_concordant = sum(1 for r in results if r.biomarker_concordant)
 
+        # The same flag over only the patients it can discriminate. A
+        # biomarker-negative patient is scored concordant whatever was
+        # recommended, so including them puts a floor under the headline
+        # rate; see biomarker_concordance_rate's docstring.
+        evaluable = [r for r in results if r.has_hrd or r.predicted_tmb_high]
+        evaluable_concordant = sum(1 for r in evaluable if r.biomarker_concordant)
+        evaluable_rate = (
+            evaluable_concordant / len(evaluable) if evaluable else 0.0)
+
         # PARP concordance: of BRCA+ patients, how many got PARP recommendation?
+        #
+        # This counted `predicted_parp_candidate`, which is
+        # `profile.has_dna_repair_defect` -- membership of a gene set that
+        # CONTAINS BRCA1 and BRCA2, read off the same profile as `has_brca`.
+        # The numerator was therefore entailed by the denominator: the metric
+        # was 1.0 whenever the cohort held one BRCA patient and 0.0 otherwise,
+        # with no third value available, and a board that recommended nothing
+        # for anybody still scored a perfect 1.0. The recommendation its own
+        # docstring names never entered the sum. Both siblings below read
+        # `mad_recommended`, and so does this now.
         brca_patients = [r for r in results if r.has_brca]
-        parp_for_brca = sum(1 for r in brca_patients if r.predicted_parp_candidate)
+        parp_for_brca = sum(
+            1 for r in brca_patients
+            if r.mad_recommended in ("olaparib", "rucaparib", "talazoparib",
+                                     "olaparib_pembro_combo")
+        )
         parp_concordance = parp_for_brca / len(brca_patients) if brca_patients else 0.0
 
         # Checkpoint concordance: of TMB-H patients, how many got checkpoint?
@@ -412,6 +471,8 @@ class MADStudy:
             biomarker_concordant=biomarker_concordant,
             treatment_concordance_rate=treatment_concordant / n,
             biomarker_concordance_rate=biomarker_concordant / n,
+            biomarker_evaluable=len(evaluable),
+            biomarker_concordance_rate_evaluable=evaluable_rate,
             parp_concordance=parp_concordance,
             checkpoint_concordance=checkpoint_concordance,
             ar_concordance=ar_concordance,
@@ -438,18 +499,41 @@ class MADStudy:
             else:
                 tmb_acc.true_negatives += 1
 
-        # HRD detection (BRCA as proxy for ground truth)
+        # HRD detection, scored against the MAF rather than against the
+        # pipeline's own output.
+        #
+        # This used to take `has_brca` as ground truth and `has_hrd` as the
+        # prediction. Both are read off the same parsed profile, and BRCA1
+        # and BRCA2 are themselves in the repair-gene set behind `has_hrd`,
+        # so a BRCA-positive patient could never be a false negative. The
+        # only branch that would have counted a false positive -- a patient
+        # predicted HRD through ATM, CDK12, PALB2 or CHEK2 -- was skipped as
+        # "could be ATM/CDK12". Sensitivity and specificity were therefore
+        # both 1.00 by construction, for any cohort and any pipeline, which
+        # is why the figure agreeing with the real one hid the defect.
+        #
+        # `maf_hrd_truth` comes from Hugo_Symbol and Variant_Classification
+        # in the raw MAF, so it is independent of the stages being measured
+        # and the metric can now be wrong. Patients whose truth is unknown
+        # are excluded, and if that leaves nothing the row is omitted rather
+        # than reported as a perfect score.
         hrd_acc = BiomarkerAccuracy(biomarker="HRD")
+        n_scored = 0
         for r in results:
-            if r.has_brca and r.has_hrd:
+            if r.maf_hrd_truth is None:
+                continue
+            n_scored += 1
+            if r.maf_hrd_truth and r.has_hrd:
                 hrd_acc.true_positives += 1
-            elif r.has_brca and not r.has_hrd:
+            elif r.maf_hrd_truth and not r.has_hrd:
                 hrd_acc.false_negatives += 1
-            elif not r.has_brca and r.has_hrd:
-                # Could be ATM/CDK12 — not false positive, skip
-                pass
+            elif not r.maf_hrd_truth and r.has_hrd:
+                hrd_acc.false_positives += 1
             else:
                 hrd_acc.true_negatives += 1
+
+        if n_scored == 0:
+            return [tmb_acc]
 
         return [tmb_acc, hrd_acc]
 
