@@ -48,6 +48,11 @@ def _data_dir():
     """Locate the extracted cohort, if it is present on this machine."""
     for candidate in (
         os.environ.get("COGNISOM_SU2C_DIR"),
+        # The repo's own data directory, which is gitignored. Without this
+        # the four real-cohort tests skipped silently for anyone who had
+        # extracted the cohort in the obvious place, and a skip here reads
+        # as "no data" rather than "not looked for".
+        str(Path(__file__).resolve().parents[1] / "data/cbioportal/prad_su2c_2019"),
         "/tmp/cbio_data/prad_su2c_2019",
     ):
         if candidate and (Path(candidate) / "data_mutations.txt").exists():
