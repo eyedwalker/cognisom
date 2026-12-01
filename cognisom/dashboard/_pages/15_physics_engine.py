@@ -487,7 +487,9 @@ with tab3:
         | Spatial hashing | O(N) | For large N (>5000) |
         | Integration | O(N) | Per-cell position update |
 
-        GPU acceleration provides ~10-100x speedup for N > 1000 cells.
+        GPU acceleration targets ~10-100x for N > 1000 cells. That range is a
+        design target, not a measurement: the figure to trust is the Average
+        Speedup above, which is computed from this run's own CPU and GPU times.
         """)
 
 # ─────────────────────────────────────────────────────────────────────────

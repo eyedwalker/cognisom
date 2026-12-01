@@ -86,7 +86,7 @@ st.markdown("""
 
 st.title("⚡ VCell Parity: GPU-Accelerated Solvers")
 st.markdown("""
-Five solver types matching [VCell](https://vcell.org) capabilities with **GPU acceleration** for 10-100x speedup.
+Five solver types matching [VCell](https://vcell.org) capabilities, written for **GPU acceleration**. The 10-100x range these solvers target has not been benchmarked here, and the simulation engine behind the demos is CPU-only.
 Configure, run, and visualize simulations directly in the browser.
 """)
 

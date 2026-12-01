@@ -301,13 +301,20 @@ cognisom/
 
 Cognisom achieves feature parity with [VCell](https://vcell.org) with 5 GPU-accelerated solver types:
 
-| Solver | VCell Equivalent | GPU Speedup | Key File |
+| Solver | VCell Equivalent | GPU Speedup (target, **not measured**) | Key File |
 |--------|------------------|-------------|----------|
 | **ODE Solver** | CVODE | 10-50× | `cognisom/gpu/ode_solver.py` |
 | **Smoldyn Spatial** | Smoldyn | 20-100× | `cognisom/gpu/smoldyn_solver.py` |
 | **Hybrid ODE/SSA** | Hybrid Solvers | 5-20× | `cognisom/gpu/hybrid_solver.py` |
 | **BNGL Rules** | BioNetGen | ~1× (rule parsing) | `cognisom/bngl/` |
 | **Imaging Pipeline** | Image-based | 10-50× | `cognisom/imaging/` |
+
+> The speedup column is a design target, not a result. No GPU benchmark
+> exists in this repository, and the simulation engine that the dashboard
+> and the published demos run is CPU-only. What has been measured is the
+> CPU engine's scaling, which is near-linear at about 2.1 s per simulated
+> hour at 2,000 cells. Treat the column as what these solvers were written
+> for, and do not quote it as an achieved figure.
 
 ### ODE Solver — Batched Deterministic Integration
 GPU-accelerated ODE integration for simulating **thousands of cells in parallel**:
