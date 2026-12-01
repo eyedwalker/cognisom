@@ -868,29 +868,73 @@ with tab_iedb:
     if iedb_summary:
         st.divider()
 
-        i1, i2, i3, i4 = st.columns(4)
-        i1.metric("Concordance", f"{iedb_summary.concordance_rate * 100:.0f}%",
-                   help=f"{iedb_summary.n_concordant}/{iedb_summary.n_peptides} peptides")
-        i2.metric("Sensitivity", f"{iedb_summary.sensitivity * 100:.0f}%",
-                   help=f"TP={iedb_summary.true_positive}, FN={iedb_summary.false_negative}")
-        i3.metric("Specificity", f"{iedb_summary.specificity * 100:.0f}%",
-                   help=f"TN={iedb_summary.true_negative}, FP={iedb_summary.false_positive}")
-        i4.metric("IC50 Correlation", f"{iedb_summary.correlation:.3f}")
+        def _pct(value):
+            return "n/a" if value is None else f"{value * 100:.0f}%"
 
-        # Confusion matrix visual
-        cm_fig = go.Figure(go.Heatmap(
-            z=[[iedb_summary.true_positive, iedb_summary.false_positive],
-               [iedb_summary.false_negative, iedb_summary.true_negative]],
-            x=["Predicted Binder", "Predicted Non-binder"],
-            y=["Actual Binder", "Actual Non-binder"],
-            colorscale="Blues",
-            text=[[iedb_summary.true_positive, iedb_summary.false_positive],
-                  [iedb_summary.false_negative, iedb_summary.true_negative]],
-            texttemplate="%{text}",
-            textfont={"size": 20},
-        ))
-        cm_fig.update_layout(title="Confusion Matrix", height=350)
-        st.plotly_chart(cm_fig, use_container_width=True)
+        # Against the panel's experimental labels. This is the only part
+        # scored against experiment rather than against another model, and
+        # it needs no network, so it is always shown first.
+        st.markdown("**Against the panel's experimental labels**")
+        e1, e2 = st.columns(2)
+        e1.metric(
+            "Sensitivity (experiment)",
+            _pct(iedb_summary.sensitivity_vs_experiment),
+            help=(f"TP={iedb_summary.exp_true_positive}, "
+                  f"FN={iedb_summary.exp_false_negative}. Of the panel's "
+                  "experimentally validated binders, the share called a binder."),
+        )
+        e2.metric(
+            "Specificity (experiment)",
+            _pct(iedb_summary.specificity_vs_experiment),
+            help=(f"TN={iedb_summary.exp_true_negative}, "
+                  f"FP={iedb_summary.exp_false_positive}. Over the panel's "
+                  "negative controls."),
+        )
+
+        # Agreement with IEDB. NetMHCpan is itself a model, so this is
+        # predictor-versus-predictor, and it is only meaningful for the
+        # peptides IEDB actually answered for.
+        st.markdown("**Agreement with IEDB (NetMHCpan), not a ground truth**")
+        if not iedb_summary.iedb_comparison_possible:
+            st.warning(
+                f"IEDB answered for none of the {iedb_summary.n_peptides} "
+                "peptides, so no agreement figure is reported. An unreachable "
+                "IEDB is not evidence either way."
+            )
+        else:
+            if iedb_summary.n_iedb_unavailable:
+                st.caption(
+                    f"IEDB did not answer for {iedb_summary.n_iedb_unavailable} "
+                    f"of {iedb_summary.n_peptides} peptides; those are excluded "
+                    "below rather than counted as non-binders."
+                )
+            i1, i2, i3, i4 = st.columns(4)
+            i1.metric("Concordance", _pct(iedb_summary.concordance_rate),
+                      help=f"{iedb_summary.n_concordant}/{iedb_summary.n_iedb_compared} compared")
+            i2.metric("Sensitivity vs IEDB", _pct(iedb_summary.sensitivity),
+                      help=f"TP={iedb_summary.true_positive}, FN={iedb_summary.false_negative}")
+            i3.metric("Specificity vs IEDB", _pct(iedb_summary.specificity),
+                      help=f"TN={iedb_summary.true_negative}, FP={iedb_summary.false_positive}")
+            i4.metric("IC50 Correlation",
+                      "n/a" if iedb_summary.correlation is None
+                      else f"{iedb_summary.correlation:.3f}")
+
+            # Axes name IEDB, because IEDB is the reference here -- they
+            # used to read "Actual Binder", which claimed experiment.
+            cm_fig = go.Figure(go.Heatmap(
+                z=[[iedb_summary.true_positive, iedb_summary.false_positive],
+                   [iedb_summary.false_negative, iedb_summary.true_negative]],
+                x=["Cognisom: Binder", "Cognisom: Non-binder"],
+                y=["IEDB: Binder", "IEDB: Non-binder"],
+                colorscale="Blues",
+                text=[[iedb_summary.true_positive, iedb_summary.false_positive],
+                      [iedb_summary.false_negative, iedb_summary.true_negative]],
+                texttemplate="%{text}",
+                textfont={"size": 20},
+            ))
+            cm_fig.update_layout(
+                title="Cognisom versus IEDB (two predictors)", height=350)
+            st.plotly_chart(cm_fig, use_container_width=True)
 
         # Per-peptide results
         with st.expander("Per-Peptide Results"):
