@@ -13,6 +13,7 @@ Phase 5 of the Molecular Digital Twin pipeline.
 """
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -51,12 +52,46 @@ class SpatialRegion:
 
 @dataclass
 class SpatialStats:
-    """Spatial statistics for a gene or feature."""
+    """Spatial statistics for a gene or feature.
+
+    ``p_value`` is ``None`` when no significance test was possible, and
+    ``p_value_reason`` then names what was missing. None is not 1.0: a
+    constant gene and a gene measured to be unclustered are different
+    results and must not print the same number.
+    """
     feature: str
-    morans_i: float  # Spatial autocorrelation (-1 to 1)
-    p_value: float
-    hotspot_count: int  # Number of significant hotspots (Gi*)
-    coldspot_count: int  # Number of significant coldspots
+    # Spatial autocorrelation (-1 to 1). NaN when Moran's I is undefined
+    # (a constant gene, or fewer than 2 spots) -- 0.0 would read as a
+    # measurement of "no clustering".
+    morans_i: float
+    # Two-tailed p-value against the randomisation null, or None.
+    p_value: Optional[float]
+    # NOT a significance count. These are the spots above the 90th and
+    # below the 10th percentile of the local product score, so for any
+    # gene with any variation the count is n/10 by construction (measured:
+    # exactly 20 of 200 for all six of CD8A, PDCD1, CD163, COL1A1, KRT8,
+    # GZMB on the synthetic section). Implementing a real Getis-Ord Gi*
+    # with its own null is open work; until then read these as decile
+    # cut-offs, not as "significant hotspots".
+    hotspot_count: int
+    coldspot_count: int
+    p_value_reason: Optional[str] = None
+
+    @property
+    def p_value_display(self) -> str:
+        """p-value for a table cell, without formatting None as a number."""
+        if self.p_value is None:
+            return f"n/a ({self.p_value_reason or 'not computed'})"
+        return f"{self.p_value:.4g}"
+
+    def is_clustered(self, alpha: float = 0.05) -> bool:
+        """Clustered iff Moran's I is positive AND the test rejects.
+
+        False when there is no p-value: not knowing is not evidence.
+        """
+        if self.p_value is None or not math.isfinite(self.morans_i):
+            return False
+        return self.morans_i > 0.1 and self.p_value < alpha
 
 
 class SpatialData:
@@ -321,16 +356,34 @@ class SpatialData:
         logger.info(f"Classified {len(self.regions)} spatial regions")
         return self.regions
 
+    # Below this many spots the randomisation null is not usable: its
+    # denominator carries (n-1)(n-2)(n-3), which is zero at n <= 3, and the
+    # normal approximation to the null distribution is not defensible in
+    # single digits. Moran's I itself is still reported.
+    MIN_SPOTS_FOR_INFERENCE = 10
+
     def compute_spatial_stats(self, gene: str) -> SpatialStats:
-        """Compute spatial autocorrelation (Moran's I) for a gene."""
+        """Compute spatial autocorrelation (Moran's I) for a gene.
+
+        The p-value is a two-tailed normal-approximation test against the
+        randomisation null, whose variance depends on the weight matrix --
+        see ``_morans_null_variance``. It is None, with a reason, whenever
+        that variance cannot be computed.
+        """
         expr = self.get_expression(gene)
         coords = self.get_coordinates()
-
-        if len(expr) < 10:
-            return SpatialStats(gene, 0.0, 1.0, 0, 0)
-
-        # Compute Moran's I
         n = len(expr)
+
+        if n < 2:
+            return SpatialStats(
+                feature=gene, morans_i=float("nan"), p_value=None,
+                hotspot_count=0, coldspot_count=0,
+                p_value_reason=(
+                    f"Moran's I needs at least 2 spots to have a neighbour; "
+                    f"this dataset has {n}"
+                ),
+            )
+
         mean_expr = expr.mean()
         expr_dev = expr - mean_expr
 
@@ -354,19 +407,6 @@ class SpatialData:
         numerator = n * (expr_dev @ W @ expr_dev)
         denominator = W.sum() * (expr_dev ** 2).sum()
 
-        if denominator == 0:
-            morans_i = 0.0
-        else:
-            morans_i = float(numerator / denominator)
-
-        # Approximate p-value (normal approximation)
-        expected_i = -1.0 / (n - 1)
-        # Variance under null (simplified)
-        var_i = 1.0 / n if n > 10 else 0.5
-        z_score = (morans_i - expected_i) / max(np.sqrt(var_i), 1e-10)
-        # Two-tailed p-value approximation
-        p_value = float(2 * (1 - min(1.0, 0.5 * (1 + np.tanh(0.7 * abs(z_score))))))
-
         # Count hotspots (spots with high local correlation)
         local_scores = np.zeros(n)
         for i in range(n):
@@ -376,14 +416,128 @@ class SpatialData:
 
         hotspot_threshold = np.percentile(local_scores, 90)
         coldspot_threshold = np.percentile(local_scores, 10)
+        hotspot_count = int((local_scores > hotspot_threshold).sum())
+        coldspot_count = int((local_scores < coldspot_threshold).sum())
+
+        if denominator == 0:
+            # 0/0: either the gene is constant across every spot, or no spot
+            # has a neighbour. Moran's I is undefined, so report NaN -- the
+            # replaced code reported 0.0, which is a legible measurement of
+            # "no spatial structure" and is what MS4A1 and CD19 (both zero at
+            # every spot of the synthetic section) used to print.
+            m2 = float((expr_dev ** 2).sum())
+            return SpatialStats(
+                feature=gene, morans_i=float("nan"), p_value=None,
+                hotspot_count=hotspot_count, coldspot_count=coldspot_count,
+                p_value_reason=(
+                    f"Moran's I is undefined: expression variance "
+                    f"{m2:.3g} over {n} spots, weight total {W.sum():.3g}"
+                ),
+            )
+
+        morans_i = float(numerator / denominator)
+        expected_i = -1.0 / (n - 1)
+        var_i, var_reason = self._morans_null_variance(W, expr_dev, n)
+
+        if var_i is None:
+            p_value = None
+        else:
+            z_score = (morans_i - expected_i) / math.sqrt(var_i)
+            # Exact two-tailed normal tail: erfc(|z|/sqrt(2)) == 2(1-Phi(|z|)).
+            # The replaced code used 2(1-(1+tanh(0.7|z|))/2), which is not a
+            # normal tail at all -- it decays like 2exp(-1.4|z|) instead of
+            # exp(-z^2/2), so at z=5 it returned 1.8e-3 where the true
+            # two-tailed p is 5.7e-7, about 3000x too large.
+            p_value = float(math.erfc(abs(z_score) / math.sqrt(2.0)))
 
         return SpatialStats(
             feature=gene,
             morans_i=morans_i,
             p_value=p_value,
-            hotspot_count=int((local_scores > hotspot_threshold).sum()),
-            coldspot_count=int((local_scores < coldspot_threshold).sum()),
+            hotspot_count=hotspot_count,
+            coldspot_count=coldspot_count,
+            p_value_reason=var_reason,
         )
+
+    @staticmethod
+    def _morans_null_variance(
+        W: np.ndarray, expr_dev: np.ndarray, n: int,
+    ) -> Tuple[Optional[float], Optional[str]]:
+        """Variance of Moran's I under the randomisation null.
+
+        Cliff & Ord (1981), *Spatial Processes*; the same closed form
+        pysal/esda and GeoDa use. It depends on the weight matrix through
+
+            S0 = sum_ij w_ij
+            S1 = (1/2) sum_ij (w_ij + w_ji)^2
+            S2 = sum_i (sum_j w_ij + sum_j w_ji)^2
+
+        and on the data only through the kurtosis b2. There is no form of
+        this variance that omits W, which is why the expression replaced
+        here -- ``1.0 / n`` -- could not be a null variance for any weight
+        matrix. Measured on the 6-nearest-neighbour row-standardised
+        weights this class builds, n=200 synthetic section: this expression
+        gives 0.001373 for CD8A against 0.001357 for the variance of
+        Moran's I over 40,000 random permutations of the same data (ratio
+        0.989, Monte-Carlo relative error ~0.007), while 1/n = 0.005000 is
+        3.7x too large. Over-stating the variance halves every z-score, so
+        CD8A's p went 2.4e-2 where it should be 2.4e-9.
+
+        Returns (variance, None) on success, or (None, reason).
+        """
+        if n < SpatialData.MIN_SPOTS_FOR_INFERENCE:
+            return None, (
+                f"no significance test below "
+                f"{SpatialData.MIN_SPOTS_FOR_INFERENCE} spots (got {n}); "
+                f"the randomisation variance divides by (n-1)(n-2)(n-3)"
+            )
+
+        s0 = float(W.sum())
+        if s0 <= 0:
+            return None, f"weight matrix is empty (S0={s0:.3g}), so no null"
+
+        m2 = float((expr_dev ** 2).sum())
+        if m2 <= 0:
+            return None, "expression is constant, so the null has no spread"
+
+        s1 = float(0.5 * ((W + W.T) ** 2).sum())
+        s2 = float(((W.sum(axis=1) + W.sum(axis=0)) ** 2).sum())
+        b2 = float(n * (expr_dev ** 4).sum() / (m2 ** 2))
+
+        a = n * ((n * n - 3 * n + 3) * s1 - n * s2 + 3 * s0 * s0)
+        b = b2 * ((n * n - n) * s1 - 2 * n * s2 + 6 * s0 * s0)
+        denom = (n - 1) * (n - 2) * (n - 3) * s0 * s0
+        var_i = (a - b) / denom - (1.0 / (n - 1)) ** 2
+
+        if not math.isfinite(var_i) or var_i <= 0:
+            # The non-finite half is reachable from real data: a single NaN
+            # anywhere in the expression matrix -- AnnData objects often
+            # carry them -- makes m2, the kurtosis and the variance NaN.
+            #
+            # The var_i <= 0 half is defensive. The closed form can go
+            # non-positive for very leptokurtic data in general, but it does
+            # not for the 6-nearest-neighbour row-standardised weights built
+            # above: the kurtosis that would zero the variance stays above
+            # the largest b2 any data can reach (b2 is maximised by a single
+            # spike), at every size measured. The margin is comfortable in
+            # 2-D (~0.3 at n=50..1500) and narrows on a degenerate 1-D
+            # arrangement, to +0.119 at n=44 and +0.003 at n=1500 -- thin
+            # enough to keep the guard. See
+            # tests/test_a_p_value_that_cannot_see_the_weight_matrix.py.
+            #
+            # Either way there is no z-score, so report that rather than
+            # clamping to a floor and printing the p-value the floor implies.
+            detail = (
+                "expression is not finite"
+                if not (math.isfinite(m2) and math.isfinite(b2))
+                else f"variance came out non-positive ({var_i:.3g})"
+            )
+            return None, (
+                f"no usable randomisation null at n={n}: {detail} "
+                f"(kurtosis b2={b2:.3g})"
+            )
+
+        return float(var_i), None
 
     def get_immune_infiltration_map(self) -> Dict[str, np.ndarray]:
         """Compute immune infiltration scores per spot."""

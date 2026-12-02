@@ -348,10 +348,21 @@ if show_stats:
             stats_rows.append({
                 "Gene": stats.feature,
                 "Moran's I": round(stats.morans_i, 3),
-                "p-value": f"{stats.p_value:.4f}",
+                # `p_value_display` rather than `:.4f`, for two reasons.
+                # The p-value is None when no significance test was
+                # possible (a flat gene, or too few spots), and :.4f
+                # raises on None; and the correct randomisation variance
+                # produces genuinely tiny p-values, which :.4f rendered
+                # as "0.0000" for most rows.
+                "p-value": stats.p_value_display,
                 "Hotspots": stats.hotspot_count,
                 "Coldspots": stats.coldspot_count,
-                "Clustered?": "Yes" if stats.morans_i > 0.1 and stats.p_value < 0.05 else "No",
+                # `is_clustered` handles a None p-value, which `< 0.05`
+                # cannot. "No" for an unmeasurable gene would claim the
+                # test had been run and had come back negative.
+                "Clustered?": ("Yes" if stats.is_clustered(0.05)
+                               else "No" if stats.p_value is not None
+                               else "not tested"),
             })
 
         stats_df = pd.DataFrame(stats_rows)
@@ -363,7 +374,7 @@ if show_stats:
         stats = spatial_data.compute_spatial_stats(user_gene)
         st.write(
             f"**{user_gene}**: Moran's I = {stats.morans_i:.3f}, "
-            f"p = {stats.p_value:.4f}, "
+            f"p = {stats.p_value_display}, "
             f"Hotspots: {stats.hotspot_count}, Coldspots: {stats.coldspot_count}"
         )
     elif user_gene:
