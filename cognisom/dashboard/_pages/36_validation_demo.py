@@ -87,16 +87,16 @@ with tab_demo:
                 <div style="font-size: 0.7rem; color: #a7f3d0; font-weight: 600;">COHORT VALIDATION</div>
                 <div style="font-size: 0.8rem; color: #d1fae5;">
                     429 mCRPC patients (SU2C 2019)<br>
-                    85% PARP sensitivity detection<br>
+                    Analytical: HRD detection 100% sens/spec vs MAF<br>
                     Driver frequency matches literature
                 </div>
             </div>
             <div style="flex: 1; min-width: 200px;">
                 <div style="font-size: 0.7rem; color: #a7f3d0; font-weight: 600;">NEOANTIGEN BINDING</div>
                 <div style="font-size: 0.8rem; color: #d1fae5;">
-                    IEDB validation (NetMHCpan 4.1)<br>
-                    75% concordance, 0.63 IC50 correlation<br>
-                    20 peptide-MHC benchmark panel
+                    IEDB comparison (NetMHCpan 4.1)<br>
+                    Agreement with a predictor, not experimental truth<br>
+                    20 peptide-MHC panel, 15 validated binders
                 </div>
             </div>
             <div style="flex: 1; min-width: 200px;">
