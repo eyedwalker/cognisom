@@ -32,7 +32,9 @@ Five defects this file pins down, each of which had shipped:
    "PD-1" nor "CTLA-4" and so ignored every biomarker.
 """
 
+import ast
 import math
+import pathlib
 
 import pytest
 
@@ -853,16 +855,243 @@ def test_an_uncensored_result_gives_its_pfs_in_months():
         result.progression_free_days / DAYS_PER_MONTH)
 
 
-def test_the_package_has_exactly_one_days_to_months_conversion():
-    """Pinned so a second one cannot appear without this failing."""
-    import pathlib
+# ── (10) the days-to-months conversions, found by shape ──────────────
+#
+# What stood here searched the package for four string needles -- four
+# ways of typing a division by thirty -- and asserted none was present.
+# Measured 2026-12-02: it found nothing, and it could not have found
+# anything, because this package never divides by thirty. It divides by
+# DAYS_PER_MONTH (365.25/12 = 30.4375), which no needle in that set can
+# match. The test's NAME claimed "exactly one"; its body asserted "none
+# of these four spellings", which is a weaker and different statement,
+# and it held for any number of conversions whatsoever.
+#
+# So the count is taken by shape: a division whose DENOMINATOR is a
+# month length (the DAYS_PER_MONTH name, a 28-31.5 literal, or an inline
+# 365.25/12) and whose NUMERATOR names a day quantity. That sees the
+# idiom the code uses and the idiom the old needles were aiming at, and
+# renaming a variable or moving a space does not hide a site from it.
+#
+# Re-measured by shape: there are TWO, not one, both in
+# genomics/treatment_simulator.py -- `progression_free_months`, whose
+# docstring calls itself "The single days-to-months conversion in this
+# package", and `format_progression_free_survival`, which repeats the
+# division instead of calling it. Two is pinned below with that reason;
+# the one-line fix belongs in treatment_simulator.py.
+
+_DAY_HINTS = ("day", "pfs", "progression_free", "survival", "rpfs")
+"""Numerator spellings that make a division a days-to-months conversion.
+
+Without this the shape also matches `1.0 / 30.0` (three fps caps in the
+Kit extension), `dist / 30` (two falloffs), `timeout // 30` (a boto3
+waiter) and `sum(...) / 30.0` in su2c_file_validator -- none of which is
+a month.
+"""
+
+
+def _is_month_length(node: ast.AST) -> bool:
+    """True when `node` is the number of days in a month, however spelt."""
+    if isinstance(node, ast.Name):
+        return node.id.endswith("DAYS_PER_MONTH")
+    if isinstance(node, ast.Attribute):          # ts.DAYS_PER_MONTH
+        return node.attr.endswith("DAYS_PER_MONTH")
+    if (isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool)):
+        # 30, 30.0, 30.4, 30.44, 30.5, 31 -- every approximation of a
+        # month anyone writes by hand. 30 instead of 30.4375 inflates a
+        # month figure by 1.46%: 110 days reads as 3.7 rather than 3.6.
+        return 28.0 <= float(node.value) <= 31.5
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        # 365.25 / 12, written inline instead of imported.
+        left, right = node.left, node.right
+        return (isinstance(left, ast.Constant) and isinstance(right, ast.Constant)
+                and isinstance(left.value, (int, float))
+                and isinstance(right.value, (int, float))
+                and 364.0 <= float(left.value) <= 366.5
+                and float(right.value) == 12.0)
+    return False
+
+
+def _names_a_day_quantity(node: ast.AST) -> bool:
+    return any(hint in ast.unparse(node).lower() for hint in _DAY_HINTS)
+
+
+def _is_year_length(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool)
+            and 364.0 <= float(node.value) <= 366.5)
+
+
+def _is_days_to_months(node: ast.AST) -> bool:
+    """Two shapes: divide days by a month, or scale days by 12 over a year.
+
+    KNOWN LIMIT, stated rather than implied: a conversion routed through
+    years -- `days / 365.25 * 12` -- is not matched, because its
+    denominator is a year and `_names_a_day_quantity` sees only the
+    numerator. There is no such spelling in the package today; if one is
+    added, extend the shape rather than widening a tolerance.
+    """
+    if not isinstance(node, ast.BinOp):
+        return False
+    if (isinstance(node.op, (ast.Div, ast.FloorDiv))
+            and _is_month_length(node.right)
+            and _names_a_day_quantity(node.left)):
+        return True
+    # days * 12 / 365.25
+    return (isinstance(node.op, ast.Div)
+            and _is_year_length(node.right)
+            and isinstance(node.left, ast.BinOp)
+            and isinstance(node.left.op, ast.Mult)
+            and any(isinstance(side, ast.Constant) and side.value == 12
+                    for side in (node.left.left, node.left.right))
+            and _names_a_day_quantity(node.left))
+
+
+def _sites_in_source(text: str, label: str):
+    """Every days-to-months conversion in one source, as (label, line, code)."""
+    return [(label, node.lineno, ast.unparse(node))
+            for node in ast.walk(ast.parse(text))
+            if _is_days_to_months(node)]
+
+
+def _package_root() -> pathlib.Path:
     import cognisom.genomics.treatment_simulator as ts
-    root = pathlib.Path(ts.__file__).resolve().parent.parent
-    offenders = []
-    for path in root.rglob("*.py"):
+    return pathlib.Path(ts.__file__).resolve().parent.parent
+
+
+def _days_to_months_sites(root: pathlib.Path):
+    """(sites, unscannable) under `root`.
+
+    A file that does not parse is NOT a clean file -- it is a file this
+    scan could not see -- so it comes back separately and fails the test
+    rather than being counted as compliant.
+    """
+    sites, unscannable, scanned = [], [], 0
+    for path in sorted(root.rglob("*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
-        for needle in ("pfs / 30", "pfs/30", "pfs_days / 30",
-                       "progression_free_days / 30"):
-            if needle in text:
-                offenders.append(f"{path.name}: {needle}")
-    assert offenders == [], offenders
+        try:
+            sites.extend(_sites_in_source(text, str(path.relative_to(root))))
+        except SyntaxError as exc:
+            unscannable.append(f"{path.relative_to(root)}: {exc}")
+            continue
+        scanned += 1
+    return sites, unscannable, scanned
+
+
+def test_the_only_days_to_months_conversions_are_the_two_audited_ones():
+    """Pinned at the measured count, so a third cannot appear quietly."""
+    sites, unscannable, scanned = _days_to_months_sites(_package_root())
+
+    assert unscannable == [], (
+        "these files could not be parsed, so this scan does not cover "
+        f"them and the count below is not a measurement: {unscannable}")
+    # A walk that reaches no files reports no offenders. 466 files on
+    # 2026-12-02; the floor only has to be high enough that an empty or
+    # mis-rooted walk cannot pass for a clean one.
+    assert scanned > 400, f"only {scanned} files scanned; the root is wrong"
+
+    assert len(sites) == 2, (
+        "the days-to-months conversions in this package changed. There "
+        "were two on 2026-12-02, both in genomics/treatment_simulator.py "
+        "and both `days / DAYS_PER_MONTH`. A new one must call "
+        "progression_free_months() instead, which refuses a censored "
+        f"value; if one was REMOVED, re-measure and pin the new count: {sites}")
+    assert sorted({s[0] for s in sites}) == ["genomics/treatment_simulator.py"], (
+        f"a days-to-months conversion appeared outside the simulator: {sites}")
+    assert sorted({s[2] for s in sites}) == ["days / DAYS_PER_MONTH"], sites
+
+
+def test_the_old_needle_rule_could_not_see_either_of_them():
+    """The regression, demonstrated rather than asserted."""
+    def old_rule(root):
+        offenders = []
+        for path in root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for needle in ("pfs / 30", "pfs/30", "pfs_days / 30",
+                           "progression_free_days / 30"):
+                if needle in text:
+                    offenders.append(f"{path.name}: {needle}")
+        return offenders
+
+    root = _package_root()
+    sites, _, _ = _days_to_months_sites(root)
+
+    assert old_rule(root) == []          # ... and it passed, every time
+    assert len(sites) == 2               # ... with two conversions in place
+
+
+def test_the_shape_finds_a_conversion_however_it_is_written():
+    """Teeth: the spellings the needle list missed, including its own.
+
+    Hermetic -- these are source strings, not files -- so the detector is
+    exercised against the defect it exists to catch without planting one
+    in the package.
+    """
+    for bad in ("x = pfs / 30",
+                "x = pfs/30",
+                "x = pfs_days / 30",
+                "x = result.progression_free_days / 30",
+                "x = r.progression_free_days / 30.44",
+                "x = days / DAYS_PER_MONTH",
+                "x = days / ts.DAYS_PER_MONTH",
+                "x = survival_days / (365.25 / 12)",
+                "x = self.pfs_days // 30",
+                "x = rpfs_days / 30.5",
+                "x = days * 12 / 365.25"):
+        assert _sites_in_source(bad, "synthetic") != [], (
+            f"a days-to-months conversion written as {bad!r} is invisible "
+            "to this guard")
+
+
+def test_the_shape_does_not_fire_on_the_divisions_that_are_not_months():
+    """And teeth are no use if everything sets them off.
+
+    Each of these is in the package today (fps caps, distance falloffs, a
+    boto3 waiter, a coding-variant rate) and none is a month.
+    """
+    for fine in ("interval = 1.0 / 30.0",
+                 "alpha = 1.0 - dist / 30",
+                 "attempts = timeout // 30",
+                 "rate = sum(1 for v in variants if v.is_coding) / 30.0",
+                 "DAYS_PER_MONTH = 365.25 / 12.0",
+                 "day_fraction = elapsed_days / 365.25"):
+        assert _sites_in_source(fine, "synthetic") == [], (
+            f"{fine!r} is not a days-to-months conversion")
+
+
+def test_neither_conversion_uses_an_approximate_month_length():
+    """Both divide by the audited constant, not by a hand-typed 30.
+
+    Checked as a shape, on the real sites: the denominator must be the
+    DAYS_PER_MONTH name. 30 would inflate every figure by 1.46% -- 110
+    days reads as 3.7 months instead of 3.6.
+    """
+    root = _package_root()
+    text = (root / "genomics" / "treatment_simulator.py").read_text()
+    denominators = [ast.unparse(node.right)
+                    for node in ast.walk(ast.parse(text))
+                    if _is_days_to_months(node)]
+
+    assert denominators == ["DAYS_PER_MONTH", "DAYS_PER_MONTH"], denominators
+    assert DAYS_PER_MONTH == pytest.approx(30.4375)
+
+
+def test_the_two_conversions_agree_on_the_same_value():
+    """The real hazard of a second site is that it drifts from the first."""
+    from cognisom.genomics.treatment_simulator import progression_free_months
+
+    assert format_progression_free_survival(110, False) == "110 days (3.6 months)"
+    assert round(progression_free_months(110, False), 1) == 3.6
+
+
+def test_both_conversions_refuse_a_censored_value():
+    """Whichever one a caller reaches, 180 days of follow-up is not 5.9 months."""
+    from cognisom.genomics.treatment_simulator import progression_free_months
+
+    rendered = format_progression_free_survival(180, True)
+    assert "month" not in rendered, rendered
+    assert "right-censored" in rendered
+    with pytest.raises(ValueError, match="right-censored"):
+        progression_free_months(180, True)

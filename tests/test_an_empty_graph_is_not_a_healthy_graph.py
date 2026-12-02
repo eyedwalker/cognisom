@@ -141,15 +141,124 @@ def test_the_docstring_no_longer_claims_a_zero_to_one_range():
 
 
 # ── the consumer that rendered it ────────────────────────────────────
+#
+# WRITTEN BADLY THE FIRST TIME, 2026-12-02. What stood here matched two
+# strings against inspect.getsource(orchestrator) and never called
+# anything, so it asserted a spelling rather than a behaviour:
+#
+#   * the needle 'f"Graph health: {report.health_score:.2f}"' is absent
+#     because the fixed line reads the score into a local first and
+#     formats `{score:.2f}`. It was true by refactor, and would stay
+#     true however the line behaved.
+#   * "0 entities scanned" in src is satisfied by any occurrence,
+#     including a comment.
+#
+# Measured against two deliberately broken copies of orchestrator.py,
+# outside the repo: with the None branch deleted and the explanation
+# left behind as a comment, the old guard PASSED while an unreached
+# store rendered as "Error: unsupported format string passed to
+# NoneType.__for" and the agent was reported as failed.
+#
+# So the line is exercised. A stub agent is injected into the
+# orchestrator's own cache, which is the only way to reach that
+# rendering without an EntityStore and real I/O: it is a one-line
+# expression inside a 60-line dispatch, with no named function to call.
+# Extracting `_format_graph_health(score)` there would let this drop the
+# private attributes; until then, the dispatch, the formatting and the
+# exception handling exercised here are all the real thing.
 
-def test_the_orchestrator_does_not_format_none_as_a_score():
-    """agents/orchestrator.py reads health_score into a user-facing
-    summary line. Formatting None with :.2f raises, and printing 1.00
-    for an unreached store is what this whole file is about."""
-    import inspect
 
-    from cognisom.agents import orchestrator
+class _StubGraphAgent:
+    """Stands in for KnowledgeGraphAgent. Returns the report it is given."""
 
-    src = inspect.getsource(orchestrator)
-    assert 'f"Graph health: {report.health_score:.2f}"' not in src
-    assert "0 entities scanned" in src
+    def __init__(self, report):
+        self._report = report
+
+    def maintain(self, auto_fix=False):
+        return self._report
+
+
+class _OldRuleReport(GraphMaintenanceReport):
+    """The report as it scored before the fix, for the consumer's sake.
+
+    Feeding this through the real orchestrator shows what the user used
+    to read, and proves the assertions below are reading that line's
+    output rather than a constant of their own.
+    """
+
+    @property
+    def health_score(self):
+        total = (self.duplicates_found + self.orphans_found
+                 + self.contradictions_found * 2)
+        if self.entities_scanned == 0:
+            return 1.0
+        return 1.0 - min(total / self.entities_scanned, 0.5)
+
+
+def _agent_result_for(report):
+    """What the orchestrator reports for a knowledge-graph run."""
+    from cognisom.agents.orchestrator import AgentOrchestrator
+
+    orch = AgentOrchestrator(store=None, auto_fix=False)
+    orch._agents["knowledge_graph"] = _StubGraphAgent(report)
+    return orch._run_agent("knowledge_graph")
+
+
+def test_the_orchestrator_tells_the_user_the_store_was_not_reached():
+    result = _agent_result_for(GraphMaintenanceReport(entities_scanned=0))
+
+    assert result.summary == "Graph health: UNKNOWN (0 entities scanned)"
+    # Neither a perfect score nor a crash: formatting None with :.2f
+    # raises, and _run_agent swallows that into "Error: ..." and a
+    # failed agent, which is how the half-fixed version read.
+    assert result.success is True
+    assert result.error is None
+
+
+def test_the_old_rule_reached_the_user_as_a_perfect_score():
+    """The regression, demonstrated through the real rendering."""
+    assert _agent_result_for(_OldRuleReport(entities_scanned=0)).summary == (
+        "Graph health: 1.00")
+    assert _agent_result_for(GraphMaintenanceReport(entities_scanned=0)
+                             ).summary == (
+        "Graph health: UNKNOWN (0 entities scanned)")
+
+
+def test_the_orchestrator_still_prints_a_real_score():
+    """The fix must not have cost the number that was worth printing."""
+    assert _agent_result_for(
+        GraphMaintenanceReport(entities_scanned=500)).summary == (
+        "Graph health: 1.00")
+    # 50 unresolved duplicates in 500 entities: 1.0 - 0.1.
+    assert _agent_result_for(
+        GraphMaintenanceReport(entities_scanned=500, duplicates_found=50)
+    ).summary == "Graph health: 0.90"
+    assert _agent_result_for(
+        GraphMaintenanceReport(entities_scanned=500, duplicates_found=50,
+                               duplicates_merged=50)
+    ).summary == "Graph health: 1.00"
+
+
+def test_an_unknown_graph_still_counts_as_a_healthy_orchestrator_run():
+    """A HOLE, pinned so it is not forgotten. Delete this when it closes.
+
+    OrchestrationSummary.overall_status is DEGRADED only on a failed
+    agent and NEEDS_ATTENTION only above ten issues, and an unreached
+    store is neither: measured 2026-12-02, a run whose only agent
+    reported "Graph health: UNKNOWN" came back HEALTHY. The detail line
+    does say UNKNOWN, so the information is on the page, but the
+    one-word status is the same defect one level up.
+
+    The fix belongs in agents/orchestrator.py, which this change does
+    not own: OrchestrationSummary needs to carry an unknown count and
+    overall_status has to report it.
+    """
+    from cognisom.agents.orchestrator import AgentOrchestrator
+
+    orch = AgentOrchestrator(store=None)
+    orch._agents["knowledge_graph"] = _StubGraphAgent(
+        GraphMaintenanceReport(entities_scanned=0))
+    summary = orch.run_agents(["knowledge_graph"])
+
+    assert summary.overall_status == "HEALTHY"      # ... and it should not be
+    assert "UNKNOWN" in summary.summary()           # the detail line, at least

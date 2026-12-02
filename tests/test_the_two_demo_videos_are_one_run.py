@@ -17,6 +17,7 @@ beside the videos, plus the videos' own headers.
 from __future__ import annotations
 
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -159,32 +160,169 @@ def test_the_caption_describes_the_recording_that_shipped():
         "widening the assertion")
 
 
-def _displayed_strings(path: Path) -> str:
-    """Every string literal in a page, lowercased and joined.
+def _displayed_strings(source: str) -> str:
+    """Every string literal in a page's SOURCE, lowercased and joined.
 
     STRING LITERALS, not the file's text: a comment explaining why the
     duration must not be typed in necessarily quotes the wrong sentence
     it replaced, and a test that cannot tell a comment from a caption
     would forbid writing that comment down.
+
+    Takes source rather than a path so the guard below can be exercised
+    against a page that does type a duration in, without one having to
+    exist in the repository.
     """
     import ast
 
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(source)
     return "\n".join(n.value.lower() for n in ast.walk(tree)
                      if isinstance(n, ast.Constant)
                      and isinstance(n.value, str))
 
 
+# ── the forbidden sentences come from the builder, not from a list ────
+#
+# FOUND 2026-12-02. The guard below used to look for four typed phrases:
+# "twenty-four simulated hours", "24 simulated hours", "twenty-four
+# hours of", and "a simulated week of a tumour". Three describe a length
+# the recording has not had since 2026-11-12. The fourth catches today's
+# caption in exactly ONE wording -- measured: a page saying "A simulated
+# week of a tumour and its immune infiltrate" is caught, and "A
+# simulated week of prostate tissue" is not, nor is "3 simulated days of
+# a tumour" if the demo is next recorded at 72 h. A denylist of
+# sentences goes stale the same way the sentences do.
+#
+# Derived instead: every caption duration_caption() can emit over a grid
+# of plausible run lengths, plus the caption for the recording that is
+# actually shipped, plus the English number-word form of each -- because
+# the sentence that shipped stale in November was typed "Twenty-four
+# simulated hours", not "24".
+
+_HOURS_GRID = (6, 12, 24, 36, 48, 72, 96, 168, 336)
+"""Plausible run lengths. The demo has been 24 h, then 72 h, now 168 h."""
+
+_NUMBER_WORDS = {"2": "two", "3": "three", "4": "four", "6": "six",
+                 "12": "twelve", "14": "fourteen", "24": "twenty-four",
+                 "36": "thirty-six"}
+"""Digits to English for the numbers the grid produces.
+
+The only hand-written part of the denylist, because no code here can
+derive English number words, and a hand-typed caption is prose: the one
+that shipped wrong said "Twenty-four", not "24".
+"""
+
+
+def _forbidden_duration_strings(shipped_caption: str) -> set:
+    """Every sentence a page must not contain, derived from the builder."""
+    captions = {duration_caption({"duration_hours": h}) for h in _HOURS_GRID}
+    captions.add(shipped_caption)
+    forbidden = {c.lower() for c in captions if c}
+    for caption in list(forbidden):
+        head, _, rest = caption.partition(" ")
+        if head in _NUMBER_WORDS:
+            forbidden.add(f"{_NUMBER_WORDS[head]} {rest}")
+    return forbidden
+
+
+def test_the_derived_denylist_holds_what_shipped_and_what_shipped_stale():
+    """A guard with nothing in its needle list is the defect it guards.
+
+    So the derivation is checked before it is trusted: it has to contain
+    the caption the page displays today, the sentence that went stale on
+    cognisom.com in November, and a length the demo has not had yet.
+    """
+    forbidden = _forbidden_duration_strings(duration_caption(load_facts(ASSETS)))
+
+    assert "a simulated week" in forbidden          # what the page shows today
+    assert "twenty-four simulated hours" in forbidden   # stale in November
+    assert "24 simulated hours" in forbidden
+    assert "3 simulated days" in forbidden          # the 72 h recording
+
+    # 17 strings from the 9 grid captions and the 8 number words, measured
+    # 2026-12-02. A property of the two constants above and not of the
+    # recording, so re-recording the demo cannot move it.
+    assert len(_forbidden_duration_strings("")) == 17, sorted(forbidden)
+
+    # And an off-grid caption still gets in, which is what the shipped
+    # one is for: at 60 h the builder says "2.5 simulated days", a
+    # sentence no grid entry produces.
+    assert "2.5 simulated days" in _forbidden_duration_strings(
+        duration_caption({"duration_hours": 60}))
+
+
 @pytest.mark.parametrize("name,path", sorted(_SURFACES.items()))
 def test_no_public_surface_hard_codes_a_simulated_duration(name, path):
-    text = _displayed_strings(path)
-    for phrase in ("twenty-four simulated hours", "24 simulated hours",
-                   "twenty-four hours of", "a simulated week of a tumour"):
-        assert phrase not in text, (
-            f"{name} states the recording's length in a string. Read it "
-            "from demo_provenance.duration_caption(facts) instead -- a "
-            "typed duration goes stale the next time the demo is "
-            "re-recorded, and nothing will fail")
+    text = _displayed_strings(path.read_text())
+    hits = sorted(p for p in
+                  _forbidden_duration_strings(duration_caption(load_facts(ASSETS)))
+                  if p in text)
+
+    assert hits == [], (
+        f"{name} states the recording's length in a string: {hits}. Read "
+        "it from demo_provenance.duration_caption(facts) instead -- a "
+        "typed duration goes stale the next time the demo is "
+        "re-recorded, and nothing will fail")
+
+
+def test_the_old_denylist_missed_a_page_that_types_todays_caption():
+    """The regression, demonstrated: same defect, wording it never knew."""
+    def old_rule(text):
+        return [p for p in ("twenty-four simulated hours",
+                            "24 simulated hours", "twenty-four hours of",
+                            "a simulated week of a tumour") if p in text]
+
+    hand_typed = ('st.caption("A simulated week of prostate tissue, '
+                  'computed cell by cell from a real patient callset.")')
+    text = _displayed_strings(hand_typed)
+    forbidden = _forbidden_duration_strings(duration_caption(load_facts(ASSETS)))
+
+    assert old_rule(text) == []                  # ... and the guard passed
+    assert [p for p in forbidden if p in text] == ["a simulated week"]
+
+
+def test_the_derived_denylist_catches_a_length_the_demo_does_not_have_yet():
+    """It must not be a list of today's caption either.
+
+    A page typed against a 72 h recording is just as stale as one typed
+    against a 24 h recording; both are caught without re-recording
+    anything.
+    """
+    forbidden = _forbidden_duration_strings(duration_caption(load_facts(ASSETS)))
+    for typed in ("st.caption('3 simulated days of a tumour')",
+                  "st.caption('Twenty-four simulated hours of a tumour')",
+                  "st.markdown('**14 simulated days**, cell by cell')"):
+        text = _displayed_strings(typed)
+        assert [p for p in forbidden if p in text] != [], typed
+
+
+# ── and only one module may turn an hour count into words ────────────
+
+_DURATION_IN_WORDS = re.compile(r"simulated (?:hour|day|week)")
+
+
+def test_only_demo_provenance_turns_the_duration_into_words():
+    """PINNED AT ONE OFFENDER, so the second cannot arrive unnoticed.
+
+    Not a spelling check: the shape forbidden here is a page composing
+    the sentence itself, whatever number it puts in it. The landing page
+    and the roadmap call duration_caption(). The demo page does not --
+    it reads duration_hours from the sidecar and formats its own span
+    with its own 48 h threshold, so measured 2026-12-02 against the
+    shipped 168 h sidecar it says "7 simulated days" where the other two
+    pages say "A simulated week": one video, two public wordings.
+
+    That is a one-line fix in _pages/43_public_demo.py, which this
+    change does not own. When it lands, this set becomes empty -- and
+    this test will say so by failing.
+    """
+    rolled_own = {name for name, path in _SURFACES.items()
+                  if _DURATION_IN_WORDS.search(_displayed_strings(path.read_text()))}
+
+    assert rolled_own == {"demo"}, (
+        f"{sorted(rolled_own)} compose a simulated-duration sentence "
+        "themselves. Only demo_provenance.duration_caption() may: a "
+        "second renderer is a second wording of the same video, and if "
+        "the demo page has been fixed, pin this to set() instead")
 
 
 @pytest.mark.parametrize("hours,expected", [
