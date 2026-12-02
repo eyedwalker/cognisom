@@ -55,24 +55,39 @@ class CalibrationResult:
 
     benchmark_name: str
     parameters: Dict[str, float]  # name -> optimized value
-    initial_error: float
-    final_error: float
-    improvement_pct: float
+    initial_error: Optional[float]
+    final_error: Optional[float]
+    improvement_pct: Optional[float]
     iterations: int
     converged: bool
     elapsed_sec: float
     history: List[Dict[str, Any]] = field(default_factory=list)
+    not_calibratable: Optional[str] = None
+    """Why no calibration was attempted, or None if one was.
+
+    The three paths that give up -- scipy absent, no tunable parameters
+    for the module, and a benchmark whose x axis is not time -- used to
+    report `initial_error=0.0, final_error=0.0, improvement_pct=0.0`.
+    A zero error is the best possible fit, so giving up looked like
+    succeeding perfectly, and only `converged=False` distinguished them.
+    Those three fields are None on those paths now and this says which
+    path it was.
+    """
 
     def to_dict(self) -> Dict[str, Any]:
+        def _opt(value, digits):
+            return None if value is None else round(value, digits)
+
         return {
             "benchmark": self.benchmark_name,
             "parameters": {k: round(v, 6) for k, v in self.parameters.items()},
-            "initial_error": round(self.initial_error, 3),
-            "final_error": round(self.final_error, 3),
-            "improvement_pct": round(self.improvement_pct, 1),
+            "initial_error": _opt(self.initial_error, 3),
+            "final_error": _opt(self.final_error, 3),
+            "improvement_pct": _opt(self.improvement_pct, 1),
             "iterations": self.iterations,
             "converged": self.converged,
             "elapsed_sec": round(self.elapsed_sec, 2),
+            "not_calibratable": self.not_calibratable,
         }
 
 
@@ -198,12 +213,13 @@ class ParameterCalibrator:
             return CalibrationResult(
                 benchmark_name=benchmark.name,
                 parameters={},
-                initial_error=0.0,
-                final_error=0.0,
-                improvement_pct=0.0,
+                initial_error=None,
+                final_error=None,
+                improvement_pct=None,
                 iterations=0,
                 converged=False,
                 elapsed_sec=time.time() - start,
+                not_calibratable="scipy is not installed",
             )
 
         # Select parameters relevant to this benchmark's module
@@ -215,12 +231,46 @@ class ParameterCalibrator:
             return CalibrationResult(
                 benchmark_name=benchmark.name,
                 parameters={},
-                initial_error=0.0,
-                final_error=0.0,
-                improvement_pct=0.0,
+                initial_error=None,
+                final_error=None,
+                improvement_pct=None,
                 iterations=0,
                 converged=False,
                 elapsed_sec=time.time() - start,
+                not_calibratable=(
+                    f"no tunable parameters for module "
+                    f"{benchmark.module!r}"),
+            )
+
+        # A benchmark whose x axis is not time CANNOT be evaluated by this
+        # calibrator, and it must not be scored as though it were. The
+        # objective's `else` branch filled sim_values with zeros -- the
+        # comment claimed "use initial values", which it never did -- after
+        # building, registering and initialising the engine and then
+        # discarding it. With the normalisation `scale = max(|exp|, 1)`,
+        # all-zero predictions give `mean(((0 - exp)/|exp|)**2) == 1.0`
+        # EXACTLY wherever every |y| >= 1, so the objective was the
+        # constant 1.0 whatever the parameters were, the optimiser was
+        # minimising a flat function, and the "improvement" a reader sees
+        # was a property of the benchmark's y values -- whether any fell
+        # below 1.0 -- rather than of the fit.
+        if benchmark.x_units not in ("hours", "days", "months"):
+            logger.warning(
+                "Benchmark %r has a non-time x axis (%s); not calibratable",
+                benchmark.name, benchmark.x_units)
+            return CalibrationResult(
+                benchmark_name=benchmark.name,
+                parameters={},
+                initial_error=None,
+                final_error=None,
+                improvement_pct=None,
+                iterations=0,
+                converged=False,
+                elapsed_sec=time.time() - start,
+                not_calibratable=(
+                    f"x axis is {benchmark.x_units!r}, not time; the engine "
+                    "is stepped in time, so there is nothing to sample "
+                    "against this axis"),
             )
 
         # Initial values and bounds
@@ -352,8 +402,16 @@ class ParameterCalibrator:
                 val = self._extract_simple(module_state, benchmark.metric)
                 sim_values.append(val)
         else:
-            # Non-time axis — use initial values
-            sim_values = [0.0] * len(x_points)
+            # Unreachable: calibrate() refuses a non-time benchmark before
+            # it gets here. Kept as a raise rather than deleted, because
+            # what used to be here was `sim_values = [0.0] * len(x_points)`
+            # under a comment claiming "use initial values", and that made
+            # the objective the constant 1.0. If a future caller reaches
+            # _objective directly, it must fail rather than fabricate.
+            raise ValueError(
+                f"benchmark {benchmark.name!r} has x_units "
+                f"{benchmark.x_units!r}, which this objective cannot "
+                "sample; zeros here made the objective a constant 1.0")
 
         sim_arr = np.array(sim_values, dtype=float)
         exp_arr = np.array(exp_values, dtype=float)

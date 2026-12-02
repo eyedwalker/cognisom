@@ -261,14 +261,25 @@ with tab_calib:
     if "cal_result" in st.session_state:
         result = st.session_state["cal_result"]
 
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Initial Error", f"{result.initial_error:.4f}")
-        c2.metric("Final Error", f"{result.final_error:.4f}")
-        c3.metric(
-            "Improvement",
-            f"{result.improvement_pct:.1f}%",
-            delta=f"{result.improvement_pct:.1f}%",
-        )
+        if result.not_calibratable:
+            # These three used to render 0.0000 / 0.0000 / 0.0% on every
+            # path where the calibrator gave up, and a zero error is the
+            # BEST possible fit -- so refusing to calibrate displayed as
+            # having calibrated perfectly. The commonest case was a
+            # benchmark with a non-time x axis, where the objective was
+            # the constant 1.0 whatever the parameters were.
+            st.warning(
+                f"Not calibratable: {result.not_calibratable}. No error or "
+                "improvement is shown, because none was measured.")
+        else:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Initial Error", f"{result.initial_error:.4f}")
+            c2.metric("Final Error", f"{result.final_error:.4f}")
+            c3.metric(
+                "Improvement",
+                f"{result.improvement_pct:.1f}%",
+                delta=f"{result.improvement_pct:.1f}%",
+            )
 
         st.markdown("**Optimized Parameters:**")
         for name, val in result.parameters.items():
