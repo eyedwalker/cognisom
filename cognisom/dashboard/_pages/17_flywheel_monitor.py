@@ -35,6 +35,22 @@ except Exception:
 st.title("🔄 Data Flywheel Monitor")
 st.markdown("Continuous learning, model optimization, and feedback collection")
 
+
+def fmt_score(value, spec=".2f", suffix=""):
+    """Render a score, or say it was not measured.
+
+    The auto-scorer in cognisom/eval/agent_eval.py returns None for a
+    score it could not compute -- an empty response has no hedging to
+    read, a query with no terms has no overlap to measure. `f"{None:.2f}"`
+    raises TypeError, which in this page's `except Exception` lands as a
+    red "Error:" box that says nothing about which score was missing.
+    Before that, the scorer returned the top of each range instead, so an
+    empty answer rendered Accuracy 1.00 and Factuality 0.50.
+    """
+    if value is None:
+        return "not measured"
+    return format(value, spec) + suffix
+
 # ═══════════════════════════════════════════════════════════════════════
 # Tabs
 # ═══════════════════════════════════════════════════════════════════════
@@ -516,13 +532,32 @@ with tab5:
                         )
                         st.success("Interaction captured!")
 
-                        col_s1, col_s2, col_s3 = st.columns(3)
+                        col_s1, col_s2, col_s3, col_s4 = st.columns(4)
                         with col_s1:
-                            st.metric("Relevance", f"{interaction.relevance_score:.2f}")
+                            st.metric("Relevance", fmt_score(interaction.relevance_score))
+                            st.caption("query terms echoed, 0-1")
                         with col_s2:
-                            st.metric("Helpfulness", f"{interaction.helpfulness_score:.2f}")
+                            st.metric("Accuracy", fmt_score(interaction.accuracy_score))
+                            st.caption("hedging only, 0.25-1")
                         with col_s3:
-                            st.metric("Factuality", f"{interaction.factuality_score:.2f}")
+                            st.metric("Helpfulness", fmt_score(interaction.helpfulness_score))
+                            st.caption("length + structure, 0-1")
+                        with col_s4:
+                            st.metric("Factuality", fmt_score(interaction.factuality_score))
+                            st.caption("citation shape, 0.5-1")
+
+                        # Each note names a score that was not measured,
+                        # or one sitting on a documented floor. Without
+                        # them "0.50" and "not measured" are both just
+                        # cells in a row of four.
+                        for note in interaction.scoring_notes:
+                            st.warning(note)
+
+                        st.caption(
+                            "Surface heuristics: word overlap, hedging words, "
+                            "length, citation shape. They do not read the "
+                            "response for truth."
+                        )
 
                     except Exception as e:
                         st.error(f"Error: {e}")
@@ -537,10 +572,22 @@ with tab5:
                     st.success("Batch evaluation complete!")
 
                     st.metric("Interactions Evaluated", report.interactions_evaluated)
-                    st.metric("Overall Quality", f"{report.overall_quality:.1f}/100")
-                    st.metric("Mean Relevance", f"{report.mean_relevance:.2f}")
-                    st.metric("Mean Helpfulness", f"{report.mean_helpfulness:.2f}")
+                    st.metric("Overall Quality",
+                              fmt_score(report.overall_quality, ".1f", "/100"))
+                    st.metric("Mean Relevance", fmt_score(report.mean_relevance))
+                    st.metric("Mean Helpfulness", fmt_score(report.mean_helpfulness))
                     st.metric("Distillation Candidates", report.distillation_candidates)
+
+                    # The means skip the interactions they are missing a
+                    # score for, so the count has to be on the page or
+                    # the means look better than the batch they describe.
+                    if report.interactions_unscored:
+                        st.warning(
+                            f"{report.interactions_unscored} of "
+                            f"{report.interactions_evaluated} interactions "
+                            "could not be fully scored and are excluded "
+                            "from the means above."
+                        )
 
                 except Exception as e:
                     st.error(f"Error: {e}")
