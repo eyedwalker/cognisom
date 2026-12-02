@@ -22,6 +22,7 @@ References:
 from __future__ import annotations
 
 import logging
+import math as _math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -159,11 +160,34 @@ class BindingResult:
     affinity_nm: float
     """Predicted IC50 in nanomolar. Lower = stronger binding."""
 
-    percentile_rank: float
-    """Percentile rank (0-100). Lower = stronger binding."""
+    percentile_rank: Optional[float]
+    """Percentile rank (0-100). Lower = stronger binding.
 
-    presentation_score: float
-    """Combined binding + processing score (0-1). Higher = more likely presented."""
+    ``None`` on the approximate path. A percentile is a position in the
+    distribution of this allele's affinities for random peptides, and the
+    motif scorer has no such distribution -- the fallback used to compute
+    ``min(100, ic50 / 500 * 50)``, which is a rescaled IC50 wearing a
+    percentile's name.
+    """
+
+    presentation_score: Optional[float]
+    """Combined binding + processing score (0-1). Higher = more likely presented.
+
+    ``None`` on the approximate path, for the same reason
+    ``processing_score`` is: the motif models binding only, so there is no
+    combined score to report.
+
+    This one also has to be None rather than approximate, because
+    ``neoantigen_predictor`` ranks by ``presentation_score`` if and only if
+    EVERY candidate has one (see its ``_rank`` path) and otherwise ranks by
+    affinity. The fallback used to return
+    ``max(0, 1.0 - ic50 / 50000)`` -- normalised by the 50,000 nM CLAMP
+    ceiling while the motif's reachable range tops out at 5,000 nM -- so
+    every peptide scored between 0.900 and 0.999, a non-binder included.
+    Filling this in therefore did two things at once: it flipped the
+    ranking key to a six-valued pseudo-score, and in a mixed list it put
+    fallback rows above genuine MHCflurry predictions.
+    """
 
     is_strong_binder: bool
     """IC50 < 50 nM."""
@@ -196,18 +220,38 @@ class BindingResult:
     method: str = "mhcflurry"
     """'mhcflurry' or 'pwm' (fallback)."""
 
+    motif_allele: Optional[str] = None
+    """Which allele's binding motif actually produced this score.
+
+    ``None`` on the MHCflurry path, where the prediction is made for the
+    allele in ``hla_allele`` and the two cannot differ.
+
+    On the approximate path they CAN differ, and this is the field that
+    says so. The motif scorer implements one allele's anchors --
+    ``PWM_MOTIF_ALLELE`` -- and used to apply them to whatever allele it
+    was handed while copying that allele into ``hla_allele``, so a result
+    for HLA-B*07:02 was indistinguishable from one for HLA-A*02:01
+    although the same two anchor positions decided both. A reader
+    comparing ``hla_allele`` with this field can now tell a
+    patient-specific prediction from an allele-agnostic one.
+    """
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "peptide": self.peptide,
             "hla_allele": self.hla_allele,
             "affinity_nm": round(self.affinity_nm, 2),
-            "percentile_rank": round(self.percentile_rank, 4),
-            "presentation_score": round(self.presentation_score, 6),
+            "percentile_rank": (round(self.percentile_rank, 4)
+                                if self.percentile_rank is not None else None),
+            "presentation_score": (round(self.presentation_score, 6)
+                                   if self.presentation_score is not None
+                                   else None),
             "processing_score": (round(self.processing_score, 6)
                                  if self.processing_score is not None else None),
             "is_strong_binder": self.is_strong_binder,
             "is_weak_binder": self.is_weak_binder,
             "method": self.method,
+            "motif_allele": self.motif_allele,
         }
 
 
@@ -492,11 +536,66 @@ def _predict_mhcflurry_batch(
 
 # --- PWM fallback ---
 
-def _predict_pwm_fallback(peptide: str, hla_allele: str) -> BindingResult:
-    """Simplified position-weight matrix fallback.
+#: The ONE allele whose anchor preferences the fallback implements. The
+#: P2 and C-terminal rules below are HLA-A*02:01's, as the comment inside
+#: the function has always said; nothing in the scorer varies by allele.
+PWM_MOTIF_ALLELE = "HLA-A*02:01"
 
-    Used when MHCflurry is not installed. Less accurate (~75% IEDB concordance)
-    but has zero dependencies.
+#: The three fixed bonuses the motif can award: P2 anchor, C-terminal
+#: anchor, and the hydrophobicity window. Their sum is the best score any
+#: peptide can reach, so they set the affinity floor below.
+PWM_MAX_SCORE = 3.0 + 3.0 + 0.5
+
+#: The strongest affinity the motif can return, in nM. DERIVED from the
+#: scorer rather than retyped, because a hardcoded copy was already wrong
+#: by 0.01 when first written. It comes to 52.84 nM, which sits ABOVE the
+#: 50 nM strong-binder threshold -- which is why ``is_strong_binder`` is
+#: False for every peptide on this path. See the note in the function.
+PWM_FLOOR_NM = 5000.0 * _math.exp(-0.7 * PWM_MAX_SCORE)
+
+#: Alleles already warned about, so a 20,000-peptide run logs once each.
+_PWM_ALLELE_WARNED: set = set()
+
+
+def _predict_pwm_fallback(peptide: str, hla_allele: str) -> BindingResult:
+    """Approximate motif score. Models ONE allele, and says which.
+
+    Used when MHCflurry is not installed, which on this project's own dev
+    machine happens silently: ``./venv`` is python 3.13 and falls back
+    here, so a run can produce neoantigens without anyone choosing this
+    scorer.
+
+    THE ALLELE IS NOT USED, and that was invisible. The anchors below are
+    HLA-A*02:01's -- P2 preferring L/M/I/V/A and the C-terminus preferring
+    L/V/I -- and they were applied to whatever allele was passed while
+    that allele was copied into ``hla_allele``. A prediction for
+    HLA-B*07:02, whose motif prefers proline at P2, came back scored by
+    A*02:01's rules and labelled B*07:02. Since the whole point of this
+    pipeline is a patient's own HLA type, an allele-independent score
+    presented per allele is the one thing it must not do quietly. The
+    score is unchanged -- inventing per-allele matrices is not something
+    this function can do honestly -- but it now reports
+    ``motif_allele=PWM_MOTIF_ALLELE`` and warns once per distinct allele
+    it was asked for and could not model.
+
+    ``percentile_rank`` and ``presentation_score`` are None, which is what
+    ``neoantigen_predictor`` documents for this path and what the fallback
+    was not doing; see those fields for why filling them in changed how
+    targets were ranked.
+
+    IT CANNOT CALL A STRONG BINDER. ``score`` takes six values, so
+    ``affinity_nm`` does too, and its floor is PWM_FLOOR_NM = 52.8 nM --
+    above the 50 nM threshold. ``is_strong_binder`` is therefore False for
+    every peptide, so a PWM run reports zero strong binders whatever the
+    peptides were. That is a limitation of a three-term motif, not a bug
+    to tune away, and it is pinned by a test so it cannot be mistaken for
+    a measurement.
+
+    The docstring used to claim "~75% IEDB concordance". That figure is
+    not reproducible anywhere in this repository: ``mad/agents.py`` dropped
+    it as "a fixed string, not a measurement of this run or of anything
+    reproducible in the repo", and it was removed from the validation page
+    on 2026-12-02. It is not repeated here.
     """
     import math
 
@@ -524,13 +623,30 @@ def _predict_pwm_fallback(peptide: str, hla_allele: str) -> BindingResult:
     ic50 = 5000.0 * math.exp(-0.7 * score)
     ic50 = max(1.0, min(50000.0, ic50))
 
+    # Warn once per allele this motif cannot represent. Normalised so that
+    # "HLA-A*02:01" and "A*02:01" are not warned about separately.
+    requested = (hla_allele or "").replace("HLA-", "").strip()
+    if requested and requested != PWM_MOTIF_ALLELE.replace("HLA-", ""):
+        if requested not in _PWM_ALLELE_WARNED:
+            _PWM_ALLELE_WARNED.add(requested)
+            logger.warning(
+                "Approximate binding scorer asked for %s but implements only "
+                "%s's anchors; this prediction is NOT specific to the "
+                "requested allele. Install MHCflurry for per-allele scoring.",
+                hla_allele, PWM_MOTIF_ALLELE)
+
     return BindingResult(
         peptide=peptide,
         hla_allele=hla_allele,
         affinity_nm=ic50,
-        percentile_rank=min(100, ic50 / 500 * 50),
-        presentation_score=max(0, 1.0 - ic50 / 50000),
+        # Both None on purpose: see the field docstrings. A rescaled IC50
+        # is not a percentile, and a binding-only motif has no combined
+        # presentation score.
+        percentile_rank=None,
+        presentation_score=None,
+        # Always False -- ic50 cannot go below PWM_FLOOR_NM (52.8 nM).
         is_strong_binder=ic50 < 50,
         is_weak_binder=ic50 < 500,
         method="pwm_fallback",
+        motif_allele=PWM_MOTIF_ALLELE,
     )
