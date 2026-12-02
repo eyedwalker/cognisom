@@ -207,21 +207,90 @@ class TestTissueFidelity:
         assert evaluator is not None
 
     def test_evaluate_returns_report(self):
+        """This fixture used to use `cell_positions`, `cell_types` and
+        `cell_volumes`. The evaluator reads `state["cells"]` and NONE of
+        those three keys, so its 100 synthetic cells were never seen and
+        the report was byte-identical to `evaluate({})`: 60.0, grade "D".
+
+        The assertion was vacuous twice over -- 60.0 satisfies
+        `0 <= f <= 100` and 60.0 was unconditional -- and it was also
+        WRONG, because a real over-dense tissue scores negative
+        (density_correlation is unbounded below). So it would have failed
+        on the very data it claimed to be testing.
+        """
         from cognisom.eval.tissue_fidelity import TissueFidelityEvaluator
         evaluator = TissueFidelityEvaluator()
 
-        # Create synthetic tissue data
+        rng = np.random.default_rng(11)
+        types = (["luminal"] * 60 + ["basal"] * 20
+                 + ["stromal"] * 15 + ["immune"] * 5)
         tissue_data = {
-            "cell_positions": np.random.randn(100, 3) * 50,
-            "cell_types": ["epithelial"] * 60 + ["stromal"] * 30 + ["immune"] * 10,
-            "cell_volumes": np.random.uniform(500, 2000, 100),
+            "cells": [
+                {"position": list(rng.normal(0, 120, 3)),
+                 "cell_type": cell_type,
+                 "radius": 7.5}
+                for cell_type in types
+            ],
+            "dimensions": [800, 800, 100],
         }
 
         report = evaluator.evaluate(tissue_data)
-        assert hasattr(report, "overall_fidelity")
-        assert hasattr(report, "grade")
-        # Fidelity can be 0-100 as a percentage
-        assert 0 <= report.overall_fidelity <= 100
+
+        assert report.overall_fidelity is not None, (
+            "100 cells in the documented shape must produce a score")
+        assert report.grade in {"A", "B", "C", "D", "F"}
+        # The metrics are computed, not left at their defaults.
+        assert report.composition_metrics.distribution_error is not None
+        assert report.spatial_metrics.density_correlation is not None
+        assert report.morphology_metrics.mean_cell_diameter == pytest.approx(
+            15.0, abs=0.01), "radius 7.5 um is a 15 um diameter"
+
+    def test_an_engine_state_is_not_gradeable(self):
+        """The only production caller passes SimulationEngine.get_state(),
+        which carries no `cells` key -- so every run that has ever been
+        evaluated scored 60.0 and graded "D" whatever the simulation did.
+        """
+        from cognisom.eval.tissue_fidelity import TissueFidelityEvaluator
+        evaluator = TissueFidelityEvaluator()
+
+        report = evaluator.evaluate({
+            "time": 72.0, "step_count": 1440, "running": False,
+            "cellular": {"n_cancer": 120}, "immune": {},
+        })
+
+        assert report.overall_fidelity is None
+        assert report.grade == ""
+        assert report.issues and "NOT EVALUABLE" in report.issues[0]
+        assert "cells" in report.issues[0]
+        assert report.to_dict()["evaluable"] is False
+
+    def test_the_old_defaults_scored_sixty_for_nothing(self):
+        """Why 60 rather than an F somebody would have questioned: two of
+        the three components awarded FULL MARKS for absent data."""
+        from cognisom.eval.tissue_fidelity import (
+            CompositionMetrics, FidelityReport, SpatialMetrics,
+            MorphologyMetrics, TissueFidelityEvaluator,
+        )
+        evaluator = TissueFidelityEvaluator()
+
+        def old_score(spatial, composition, morphology):
+            spatial_score = (spatial.density_correlation * 50
+                             + max(0, 50 - spatial.ripley_k_deviation * 50))
+            kl = max(0, 100 - composition.distribution_error * 100)
+            diameter_error = abs(morphology.mean_cell_diameter - 15.0) / 15.0
+            morph = max(0, 100 - diameter_error * 100)
+            return spatial_score * 0.4 + kl * 0.4 + morph * 0.2
+
+        # the dataclass defaults as they were: 0.0 everywhere
+        old_defaults = old_score(
+            SpatialMetrics(density_correlation=0.0, ripley_k_deviation=0.0),
+            CompositionMetrics(distribution_error=0.0),
+            MorphologyMetrics(mean_cell_diameter=0.0))
+
+        assert old_defaults == pytest.approx(60.0)
+        assert evaluator._score_to_grade(60.0) == "D"
+        # and now the same emptiness yields no score at all
+        assert evaluator._calculate_overall_score(FidelityReport()) is None
 
 
 # ═══════════════════════════════════════════════════════════════════════

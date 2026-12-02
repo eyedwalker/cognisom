@@ -21,22 +21,32 @@ from . import metrics
 log = logging.getLogger(__name__)
 
 
+def _fmt(value: Optional[float], digits: int) -> str:
+    """Render an optional metric. "not measured" is not a number, and
+    printing 0.000 for it is how absence passed as agreement."""
+    return "not measured" if value is None else f"{value:.{digits}f}"
+
+
 @dataclass
 class SpatialMetrics:
     """Spatial distribution metrics."""
     cell_density: float = 0.0           # cells per mm^2
-    density_correlation: float = 0.0    # Correlation with reference
+    density_correlation: Optional[float] = None  # vs reference; None = not measured
     cluster_count: int = 0
     mean_cluster_size: float = 0.0
     nearest_neighbor_dist: float = 0.0
-    ripley_k_deviation: float = 0.0     # Deviation from expected Ripley's K
+    ripley_k_deviation: Optional[float] = None   # None = not measured;
+    #: a deviation of 0.0 is PERFECT spatial agreement, which is what
+    #: the old default silently claimed on zero cells.
 
 
 @dataclass
 class CompositionMetrics:
     """Tissue composition metrics."""
     cell_type_distribution: Dict[str, float] = field(default_factory=dict)
-    distribution_error: float = 0.0     # KL divergence from reference
+    distribution_error: Optional[float] = None   # KL vs reference;
+    #: None = not measured. 0.0 is a PERFECT match, so the old default
+    #: scored 40 of 40 for composition on no cells at all.
     ar_positive_fraction: float = 0.0
     ki67_positive_fraction: float = 0.0
     necrotic_fraction: float = 0.0
@@ -46,7 +56,7 @@ class CompositionMetrics:
 @dataclass
 class MorphologyMetrics:
     """Morphological metrics."""
-    mean_cell_diameter: float = 0.0
+    mean_cell_diameter: Optional[float] = None   # None = not measured
     cell_diameter_std: float = 0.0
     circularity: float = 0.0            # Mean cell circularity
     aspect_ratio: float = 0.0           # Mean aspect ratio
@@ -61,8 +71,11 @@ class FidelityReport:
     spatial_metrics: SpatialMetrics = field(default_factory=SpatialMetrics)
     composition_metrics: CompositionMetrics = field(default_factory=CompositionMetrics)
     morphology_metrics: MorphologyMetrics = field(default_factory=MorphologyMetrics)
-    overall_fidelity: float = 0.0       # 0-100
-    grade: str = ""                     # A-F
+    overall_fidelity: Optional[float] = None
+    #: None when the inputs were never measured. NOT bounded to 0-100:
+    #: density_correlation is unbounded below, so a badly over-dense
+    #: tissue measured -147.9. See _calculate_overall_score.
+    grade: str = ""                     # A-F, or "" when not gradeable
     issues: List[str] = field(default_factory=list)
     recommendations: List[str] = field(default_factory=list)
     elapsed_sec: float = 0.0
@@ -71,25 +84,77 @@ class FidelityReport:
         if not self.timestamp:
             self.timestamp = time.time()
 
+    def to_dict(self) -> Dict[str, Any]:
+        """Export the metrics, not just the grade.
+
+        This did not exist, and workflow/run_manager.py guarded on
+        `hasattr(fidelity, "to_dict")` -- which was False -- so the saved
+        eval report's "fidelity" entry was ALWAYS {} and every per-metric
+        number was discarded. Only the grade survived, and the grade was
+        the one value that could not vary.
+        """
+        def _opt(value, digits=4):
+            return None if value is None else round(value, digits)
+
+        return {
+            "reference_source": self.reference_source,
+            "overall_fidelity": _opt(self.overall_fidelity, 3),
+            "grade": self.grade or None,
+            "evaluable": self.overall_fidelity is not None,
+            "spatial": {
+                "cell_density": _opt(self.spatial_metrics.cell_density, 1),
+                "density_correlation": _opt(
+                    self.spatial_metrics.density_correlation),
+                "cluster_count": self.spatial_metrics.cluster_count,
+                "nearest_neighbor_dist": _opt(
+                    self.spatial_metrics.nearest_neighbor_dist, 2),
+                "ripley_k_deviation": _opt(
+                    self.spatial_metrics.ripley_k_deviation),
+            },
+            "composition": {
+                "cell_type_distribution":
+                    self.composition_metrics.cell_type_distribution,
+                "distribution_error": _opt(
+                    self.composition_metrics.distribution_error),
+                "immune_infiltrate": _opt(
+                    self.composition_metrics.immune_infiltrate),
+            },
+            "morphology": {
+                "mean_cell_diameter": _opt(
+                    self.morphology_metrics.mean_cell_diameter, 2),
+                "gland_area_fraction": _opt(
+                    self.morphology_metrics.gland_area_fraction),
+            },
+            "issues": list(self.issues),
+            "recommendations": list(self.recommendations),
+            "elapsed_sec": round(self.elapsed_sec, 3),
+        }
+
     def summary(self) -> str:
+        if self.overall_fidelity is None:
+            head = ("Tissue Fidelity Report (NOT EVALUABLE -- nothing was "
+                    "measured; see issues below)")
+        else:
+            head = (f"Tissue Fidelity Report (Score: "
+                    f"{self.overall_fidelity:.1f}/100, Grade: {self.grade})")
         lines = [
-            f"Tissue Fidelity Report (Score: {self.overall_fidelity:.1f}/100, Grade: {self.grade})",
+            head,
             f"=" * 60,
             f"Reference: {self.reference_source}",
             "",
             "Spatial Metrics:",
             f"  Cell density: {self.spatial_metrics.cell_density:.0f} cells/mm²",
-            f"  Density correlation: {self.spatial_metrics.density_correlation:.3f}",
+            f"  Density correlation: {_fmt(self.spatial_metrics.density_correlation, 3)}",
             f"  Cluster count: {self.spatial_metrics.cluster_count}",
             "",
             "Composition:",
-            f"  Distribution error (KL): {self.composition_metrics.distribution_error:.4f}",
+            f"  Distribution error (KL): {_fmt(self.composition_metrics.distribution_error, 4)}",
             f"  AR+ fraction: {self.composition_metrics.ar_positive_fraction:.1%}",
             f"  Ki67+ fraction: {self.composition_metrics.ki67_positive_fraction:.1%}",
             f"  Immune infiltrate: {self.composition_metrics.immune_infiltrate:.1%}",
             "",
             "Morphology:",
-            f"  Mean cell diameter: {self.morphology_metrics.mean_cell_diameter:.1f} µm",
+            f"  Mean cell diameter: {_fmt(self.morphology_metrics.mean_cell_diameter, 1)} µm",
             f"  Gland area fraction: {self.morphology_metrics.gland_area_fraction:.1%}",
         ]
 
@@ -160,6 +225,36 @@ class TissueFidelityEvaluator:
         report = FidelityReport(reference_source=reference_name)
 
         ref = reference or self.PROSTATE_REFERENCE
+
+        # REFUSE TO GRADE WHAT WAS NEVER PASSED IN. All three
+        # sub-evaluators read `state["cells"]`, and the only production
+        # caller (workflow/run_manager.py) hands this
+        # SimulationEngine.get_state(), which emits
+        # {time, step_count, running} plus one key per registered module
+        # and never a `cells` key at all. So every run that has ever been
+        # evaluated scored 60.0 and graded "D", whatever the simulation
+        # did -- see _calculate_overall_score for where the 60 came from.
+        # A missing key must be louder than a bad score.
+        cells = simulation_state.get("cells")
+        if not cells:
+            report.overall_fidelity = None
+            report.grade = ""
+            report.issues = [
+                "NOT EVALUABLE: no cells were supplied. This evaluator reads "
+                "simulation_state['cells'] as a list of dicts carrying at "
+                "least 'position'; the state passed had keys "
+                f"{sorted(simulation_state)[:12]}. An engine state keyed by "
+                "module name does not satisfy that contract, so nothing was "
+                "measured."
+            ]
+            report.recommendations = [
+                "Convert the cellular module's cells to the documented shape "
+                "before evaluating, or stop calling this on a raw engine "
+                "state. A fidelity grade computed from no cells is not a "
+                "measurement of the tissue."
+            ]
+            report.elapsed_sec = time.time() - t0
+            return report
 
         # Evaluate spatial distribution
         report.spatial_metrics = self._evaluate_spatial(simulation_state, ref)
@@ -410,34 +505,58 @@ class TissueFidelityEvaluator:
 
     # ── Overall Score ───────────────────────────────────────────────────
 
-    def _calculate_overall_score(self, report: FidelityReport) -> float:
-        """Calculate overall fidelity score (0-100)."""
-        scores = []
+    def _calculate_overall_score(self, report: FidelityReport) -> Optional[float]:
+        """Overall fidelity, or None when the inputs were never measured.
 
-        # Spatial score (40% weight)
+        ABSENCE USED TO SCORE AS AGREEMENT, and that is why a run with no
+        cells came out at a respectable-looking 60 rather than an F that
+        somebody would have questioned. With every metric at its dataclass
+        default of 0.0:
+
+            spatial     0.0 * 50 + max(0, 50 - 0.0 * 50) = 50  -> 20/40
+            composition max(0, 100 - 0.0 * 100)          = 100 -> 40/40
+            morphology  |0.0 - 15| / 15 = 1.0            = 0   ->  0/20
+                                                            total 60.0 'D'
+
+        Two of the three components paid FULL MARKS for having no data:
+        a Ripley's K deviation of zero reads as perfect spatial agreement,
+        and a KL divergence of zero reads as a perfect composition match.
+        Those two fields are None until something computes them now, and
+        this returns None if any of them is still None.
+
+        The old docstring said "0-100". It was wrong in both directions:
+        unreachable except at 60 on the live path, and unbounded BELOW in
+        principle, because `density_correlation` is `1 - |1 - ratio|`
+        (line 226) which has no lower bound -- at ten times the reference
+        density it is -8.0, and the total measured -147.9. The sum is not
+        clamped even though each component is.
+        """
         spatial = report.spatial_metrics
+        composition = report.composition_metrics
+        morphology = report.morphology_metrics
+
+        if (spatial.density_correlation is None
+                or spatial.ripley_k_deviation is None
+                or composition.distribution_error is None
+                or morphology.mean_cell_diameter is None):
+            return None
+
         spatial_score = (
             spatial.density_correlation * 50 +
             max(0, 50 - spatial.ripley_k_deviation * 50)
         )
-        scores.append(spatial_score * 0.4)
-
-        # Composition score (40% weight)
-        composition = report.composition_metrics
         kl_score = max(0, 100 - composition.distribution_error * 100)
-        scores.append(kl_score * 0.4)
-
-        # Morphology score (20% weight)
-        morphology = report.morphology_metrics
         ref_diameter = self.PROSTATE_REFERENCE.get("mean_cell_diameter", 15)
-        diameter_error = abs(morphology.mean_cell_diameter - ref_diameter) / ref_diameter
+        diameter_error = abs(
+            morphology.mean_cell_diameter - ref_diameter) / ref_diameter
         morph_score = max(0, 100 - diameter_error * 100)
-        scores.append(morph_score * 0.2)
 
-        return sum(scores)
+        return spatial_score * 0.4 + kl_score * 0.4 + morph_score * 0.2
 
-    def _score_to_grade(self, score: float) -> str:
-        """Convert score to letter grade."""
+    def _score_to_grade(self, score: Optional[float]) -> str:
+        """Letter grade, or "" when there is no score to grade."""
+        if score is None:
+            return ""
         if score >= 90:
             return "A"
         elif score >= 80:

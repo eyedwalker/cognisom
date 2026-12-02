@@ -412,8 +412,17 @@ class RunManager:
             evaluator = TissueFidelityEvaluator()
             state = runner.get_final_state()
             fidelity = evaluator.evaluate(state)
-            run.fidelity_grade = fidelity.grade
-            eval_report["fidelity"] = fidelity.to_dict() if hasattr(fidelity, "to_dict") else {}
+            # `grade` is "" when nothing could be measured. It used to be
+            # "D" on EVERY run, because get_final_state() carries no
+            # `cells` key and the evaluator scored its own defaults at
+            # 60/100; recording that as the run's fidelity grade made an
+            # unmeasured constant look like a result about the tissue.
+            run.fidelity_grade = fidelity.grade or "not evaluable"
+            # `to_dict` exists now. The hasattr guard this replaces was
+            # False, so this entry was always {} and every per-metric
+            # number was thrown away -- leaving only the grade, which was
+            # the one value that could not vary.
+            eval_report["fidelity"] = fidelity.to_dict()
         except Exception as e:
             log.warning("Fidelity evaluation failed: %s", e)
 
