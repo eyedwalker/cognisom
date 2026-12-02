@@ -450,26 +450,59 @@ with tab_validate:
         m3.metric("Avg Drivers", f"{summary.mean_drivers:.1f}")
 
         # SU2C-specific concordance
-        if hasattr(summary, 'parp_candidates_with_brca') and summary.total_brca_patients:
+        if hasattr(summary, 'hrd_true_positive') and summary.n_completed:
             st.divider()
             st.subheader("Biomarker Concordance")
-            bc1, bc2, bc3 = st.columns(3)
-            parp_pct = summary.parp_candidates_with_brca / max(1, summary.total_brca_patients) * 100
-            bc1.metric("PARP Candidate Sensitivity",
-                       f"{parp_pct:.0f}%",
-                       help=f"{summary.parp_candidates_with_brca}/{summary.total_brca_patients} "
-                       "BRCA/ATM/CDK12 patients correctly identified as PARP candidates")
+            bc1, bc2, bc3, bc4 = st.columns(4)
+            # This used to publish the PARP-candidate share as a
+            # sensitivity: BRCA/ATM/CDK12 patients flagged as PARP
+            # candidates, with help text saying they had been correctly
+            # identified. (The old label is deliberately not repeated here
+            # -- a test asserts it appears nowhere on the page.) It is
+            # is CIRCULAR -- `parp_candidate` is defined as carrying a
+            # mutation in those same genes plus PALB2 and CHEK2, so the
+            # numerator is implied by the denominator and it reported 100%
+            # whatever the pipeline did. SU2CValidationSummary says exactly
+            # that in the comment above the field, and the real confusion
+            # matrix was already being computed beside it from the MAF --
+            # the page was simply showing the wrong one of the two.
+            tp = summary.hrd_true_positive
+            fn = summary.hrd_false_negative
+            fp = summary.hrd_false_positive
+            tn = summary.hrd_true_negative
+            sens = tp / (tp + fn) if (tp + fn) else None
+            spec = tn / (tn + fp) if (tn + fp) else None
+            bc1.metric(
+                "HRD Sensitivity",
+                "not evaluable" if sens is None else f"{sens:.0%}",
+                help=(f"{tp}/{tp + fn} patients whose MAF carries a "
+                      "repair-gene variant that the pipeline also called. "
+                      "Ground truth is read from the MAF's Hugo_Symbol and "
+                      "Variant_Classification, independently of the "
+                      "pipeline being scored, so this one can be wrong."))
+            bc2.metric(
+                "HRD Specificity",
+                "not evaluable" if spec is None else f"{spec:.0%}",
+                help=(f"{tn}/{tn + fp} patients with no repair-gene variant "
+                      "in the MAF whom the pipeline also left unflagged."))
             if hasattr(summary, 'mean_tmb_actual') and summary.mean_tmb_actual > 0:
                 tmb_diff = abs(summary.mean_tmb_predicted - summary.mean_tmb_actual) / summary.mean_tmb_actual * 100
-                bc2.metric("TMB Accuracy",
+                bc3.metric("TMB Cohort-Mean Agreement",
                            f"{100 - tmb_diff:.0f}%",
                            delta=f"pred {summary.mean_tmb_predicted:.1f} vs actual {summary.mean_tmb_actual:.1f}",
-                           help="Tumor mutational burden prediction vs SU2C measured value")
+                           help="Agreement between the COHORT MEANS, not "
+                                "per-patient accuracy: two cohorts can share "
+                                "a mean while every patient is wrong. The "
+                                "per-patient figure is the TMB correlation "
+                                "reported elsewhere (r=0.9998, n=427).")
             if hasattr(summary, 'total_ar_treated') and summary.total_ar_treated > 0:
                 ar_pct = summary.ar_mutations_detected / summary.total_ar_treated * 100
-                bc3.metric("AR Mutations in AR-Treated",
+                bc4.metric("AR Mutations in AR-Treated",
                            f"{ar_pct:.0f}%",
-                           help=f"{summary.ar_mutations_detected}/{summary.total_ar_treated} patients")
+                           help=f"{summary.ar_mutations_detected}/{summary.total_ar_treated} "
+                                "patients. A prevalence, not an accuracy -- "
+                                "nothing here is being scored against a "
+                                "truth.")
 
         # Driver gene frequency comparison
         if hasattr(summary, 'driver_frequency') and summary.driver_frequency:
