@@ -19,6 +19,17 @@ import numpy as np
 
 from . import metrics
 
+
+def _fmt_metric(value: Optional[float], digits: int = 3) -> str:
+    """Render a ranking metric, or say it was not measured.
+
+    `metrics.concordance_index` and `metrics.ndcg_score` return None when
+    the input carries no ranking to score -- fewer than two comparable
+    candidates, or an ideal gain of zero. Printing 0.000 for that would
+    read as a measured worst-case result rather than as no result.
+    """
+    return "not measured" if value is None else f"{value:.{digits}f}"
+
 log = logging.getLogger(__name__)
 
 
@@ -74,8 +85,14 @@ class DrugEvalReport:
             "",
             "Ranking Quality:",
             f"  Spearman correlation: {self.ranking_metrics.get('spearman', 0):.3f}",
-            f"  NDCG@10: {self.ranking_metrics.get('ndcg_10', 0):.3f}",
-            f"  Concordance index: {self.ranking_metrics.get('c_index', 0):.3f}",
+            # `.get(key, 0)` returns None when the key is PRESENT and None,
+            # which these two now are whenever the ranking was not
+            # evaluable -- fewer than two comparable candidates, or every
+            # actual IC50 identical. `:.3f` raises on None, and printing
+            # 0.000 would read as a measured worst-case score.
+            f"  NDCG@10: {_fmt_metric(self.ranking_metrics.get('ndcg_10'))}",
+            f"  Concordance index: "
+            f"{_fmt_metric(self.ranking_metrics.get('c_index'))}",
             "",
             "IC50 Prediction:",
             f"  Within 2-fold: {self.ic50_metrics.get('within_2fold', 0):.1f}%",
@@ -345,15 +362,28 @@ class DrugResponseEvaluator:
         actual_ic50: np.ndarray
     ) -> Dict[str, float]:
         """Evaluate ranking quality."""
-        # For IC50, lower is better, so we negate for ranking
+        # For IC50, lower is better, so we negate to get the ranking ORDER.
         pred_scores = -pred_ic50
         actual_scores = -actual_ic50
 
+        # NDCG needs NON-NEGATIVE gains, and this used to hand it
+        # `-actual_ic50`, i.e. relevances that were all negative. With a
+        # negative ideal gain the normalisation inverts: the ideal DCG
+        # becomes smaller in magnitude than a bad ordering's DCG, and the
+        # metric REWARDS THE WORST RANKING. Measured on the suite's own
+        # fixture it returned 2.190 -- an NDCG above 1.0, which is
+        # impossible by construction and was visible all along.
+        # metrics.ndcg_score now refuses a non-positive ideal rather than
+        # inverting, so the gain is shifted here instead: same ordering,
+        # the most potent drug gaining the most and the least potent zero.
+        actual_gain = np.max(actual_ic50) - actual_ic50
+
         return {
             "spearman": metrics.spearman_correlation(actual_ic50, pred_ic50),
+            # Concordance needs only the ordering, so the negation is fine.
             "c_index": metrics.concordance_index(actual_scores, pred_scores),
-            "ndcg_10": metrics.ndcg_score(actual_scores, pred_scores, k=10),
-            "ndcg_all": metrics.ndcg_score(actual_scores, pred_scores),
+            "ndcg_10": metrics.ndcg_score(actual_gain, pred_scores, k=10),
+            "ndcg_all": metrics.ndcg_score(actual_gain, pred_scores),
         }
 
     def _evaluate_ic50(

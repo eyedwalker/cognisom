@@ -96,68 +96,140 @@ def spearman_correlation(
 def concordance_index(
     y_true: Union[List[float], np.ndarray],
     y_pred: Union[List[float], np.ndarray]
-) -> float:
+) -> Optional[float]:
     """Calculate concordance index (C-index) for survival/ranking.
 
-    The C-index measures how well the predicted scores rank the samples
-    compared to the true outcomes.
+    The C-index is the fraction of *comparable* pairs the prediction
+    orders correctly. Two samples are comparable when their true values
+    differ: a pair whose true values are equal carries no ordering to get
+    right, and is excluded from numerator and denominator alike
+    (Harrell 1982). A comparable pair the prediction cannot separate --
+    y_pred[i] == y_pred[j] -- scores 0.5, the value a coin flip earns.
+
+    Why a constant prediction scores 0.5 and not None
+    -------------------------------------------------
+    0.5 is a MEASUREMENT here, not a stand-in for missing data. The
+    comparable pairs exist and every one of them was scored; the
+    predictor simply separated none of them, which is exactly what a coin
+    flip does, and 0.5 is already this metric's documented value for a
+    coin flip. None is reserved for the case below, where there is
+    nothing to score at all. Keeping the two apart is the point: one
+    number that means both "no information" and "perfect concordance" is
+    the defect this function used to have.
+
+    Returns None when no pair is comparable -- fewer than two samples, or
+    every true value identical. Nothing was ranked, so there is no
+    ranking quality to report. This used to return 0.5, which reads as
+    "performed like chance" when in fact nothing was measured.
 
     Args:
         y_true: Ground truth values (e.g., survival times, IC50)
         y_pred: Predicted values/scores
 
     Returns:
-        C-index (0.5 = random, 1.0 = perfect concordance)
+        C-index in 0.0-1.0 (0.5 = no better than chance, 1.0 = perfect
+        concordance, 0.0 = perfectly inverted), or None if no pair was
+        comparable.
     """
     y_true = np.asarray(y_true)
     y_pred = np.asarray(y_pred)
 
     n = len(y_true)
-    if n < 2:
-        return 0.5
 
     concordant = 0
     discordant = 0
-    tied = 0
+    tied_pred = 0  # comparable pairs the prediction cannot separate
 
     for i in range(n):
         for j in range(i + 1, n):
-            if y_true[i] != y_true[j]:
-                if (y_pred[i] > y_pred[j]) == (y_true[i] > y_true[j]):
-                    concordant += 1
-                elif (y_pred[i] < y_pred[j]) == (y_true[i] < y_true[j]):
-                    concordant += 1
-                else:
-                    discordant += 1
+            if y_true[i] == y_true[j]:
+                # No ordering to get right. The old code counted these
+                # into a `tied` variable that nothing ever read, then
+                # divided by concordant + discordant anyway -- so the
+                # exclusion happened by accident rather than by design.
+                continue
+            if y_pred[i] == y_pred[j]:
+                # The defect. A tie used to fall through to `elif
+                # (y_pred[i] < y_pred[j]) == (y_true[i] < y_true[j])`,
+                # which for a tie under a true ordering is False == False
+                # -> True -> concordant. Every tie was scored as a
+                # CORRECT call. Measured before the fix: y_true 1..6
+                # against a constant [1.0] * 6 scored 1.000, and the
+                # `discordant` branch was unreachable for the whole class
+                # of all-tied predictions.
+                tied_pred += 1
+            elif (y_pred[i] > y_pred[j]) == (y_true[i] > y_true[j]):
+                concordant += 1
             else:
-                tied += 1
+                discordant += 1
 
-    total = concordant + discordant
-    if total == 0:
-        return 0.5
+    comparable = concordant + discordant + tied_pred
+    if comparable == 0:
+        return None
 
-    return concordant / total
+    return float((concordant + 0.5 * tied_pred) / comparable)
 
 
 def ndcg_score(
     y_true: Union[List[float], np.ndarray],
     y_pred: Union[List[float], np.ndarray],
     k: Optional[int] = None
-) -> float:
+) -> Optional[float]:
     """Calculate Normalized Discounted Cumulative Gain (NDCG).
 
     NDCG measures ranking quality, giving higher weight to top positions.
 
+    y_true carries RELEVANCE (gain), which NDCG requires to be
+    non-negative, because the score is a ratio of two gain sums. y_pred
+    is only ever used to order the items, so any strictly decreasing
+    transform of it is fine there -- negating works for y_pred and does
+    not work for y_true.
+
+    A ranking problem where LOW is better (IC50, Kd, survival time) must
+    therefore express relevance as a non-negative gain, e.g. pIC50 =
+    -log10(IC50 in M), or 1 / IC50, or a rank-derived gain. Negating the
+    measurement makes every relevance negative, which makes the ideal DCG
+    negative, which makes the normalisation invert: dividing a more
+    negative DCG by a less negative one gives a number above 1, so the
+    WORST ranking scores highest. Measured on y_true = -[10, 100, 1000,
+    10000] uM: the perfect ranking scored 1.000 and the exactly reversed
+    ranking scored 2.190. That input is refused now, with a ValueError
+    naming the minimum relevance received.
+
     Args:
-        y_true: Ground truth relevance scores
-        y_pred: Predicted scores (used for ranking)
+        y_true: Ground truth relevance scores (must be >= 0)
+        y_pred: Predicted scores (used for ranking; sign is free)
         k: Number of top positions to consider (None = all)
 
     Returns:
-        NDCG score (0 to 1, higher is better)
+        NDCG score (0 to 1, higher is better), or None when the ideal DCG
+        is not positive -- i.e. every relevance is zero, so there is
+        nothing relevant to rank and ranking quality is unmeasurable.
+        That case used to return 0.0, which reads as the worst possible
+        ranking rather than as an absent measurement.
+
+    Raises:
+        ValueError: if any relevance in y_true is negative.
     """
-    y_true = np.asarray(y_true)
+    y_true = np.asarray(y_true, dtype=float)
     y_pred = np.asarray(y_pred)
+
+    if y_true.size == 0:
+        return None
+
+    lowest_relevance = float(y_true.min())
+    if lowest_relevance < 0.0:
+        raise ValueError(
+            "ndcg_score needs non-negative relevance in y_true; the "
+            f"lowest of the {y_true.size} values received is "
+            f"{lowest_relevance:g}. A negative gain makes the ideal DCG "
+            "negative and the normalisation inverts, so the worst "
+            "ranking scores highest (measured: 2.190 for an exactly "
+            "reversed ranking). Express 'lower is better' as a "
+            "non-negative gain -- pIC50 = -log10(IC50 in M), or 1/IC50 "
+            "-- rather than by negating the measurement. Negating is "
+            "fine for y_pred, which is only used to order."
+        )
 
     # Get ranking by predicted scores (descending)
     pred_order = np.argsort(-y_pred)
@@ -179,8 +251,14 @@ def ndcg_score(
     dcg_pred = dcg(true_at_pred_order)
     dcg_ideal = dcg(true_at_ideal_order)
 
-    if dcg_ideal == 0:
-        return 0.0
+    # The guard tested for equality with zero, which let a negative ideal
+    # straight through to the division and inverted the result. A
+    # non-positive ideal can no longer invert anything: negative
+    # relevance is refused above, so reaching here means the ideal gain
+    # is exactly nothing -- every relevance is zero, within the top k --
+    # and ranking quality is unmeasurable rather than worst-possible.
+    if dcg_ideal <= 0:
+        return None
 
     return float(dcg_pred / dcg_ideal)
 
