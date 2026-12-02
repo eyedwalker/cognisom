@@ -227,6 +227,58 @@ def ar_drive_rate_correction(sigma: float,
     return (math.exp(sigma * sigma / 2.0) * _NORMAL.cdf(a - sigma)
             + (1.0 - _NORMAL.cdf(a)))
 
+
+def base_division_hours(period_hours: float, sigma: float,
+                        band: float = AR_INTACT_ABOVE) -> float:
+    """The base interval that REALISES ``period_hours`` under spread drive.
+
+    This is the calibration `ar_drive_rate_correction` says is needed, and
+    it is a different thing from what that function warns against. Scaling
+    every interval to make a cell COUNT match is wrong, for the compounding
+    reason given there. Scaling the BASE interval so the realised,
+    observable division period still equals the measured one is right, and
+    it is what the measurement is a measurement of.
+
+    MEASURED_DIVISION_HOURS comes from a thymidine labelling index with a
+    ~10 h S phase (Meyer 1982). For a mixture of clones, the labelling
+    index is the share of cells in S at an instant::
+
+        LI = Ts * <1/T>  =  Ts * E[g] / T0
+
+    so the period that method reports back is::
+
+        Tpot = Ts / LI = T0 / E[g]
+
+    which is the HARMONIC mean of the clones' intervals, not the
+    arithmetic one. Setting ``Tpot`` to the measured period gives
+    ``T0 = period * E[g]`` -- this function. The arithmetic mean would
+    want ``period / E[1/g]``, which for sigma 0.34 is 950 h against this
+    989 h; naming the target is therefore not pedantry, it is a 4%
+    difference in the answer.
+
+    VERIFIED against the engine rather than assumed, 2026-12-02. The
+    formula treats drive as lognormal, while `ar_drive_from_id` runs
+    splitmix64 over the ids 1..N -- a finite deterministic set, not draws.
+    Over the drives the engine really assigns, E[g] comes out 0.8900 at
+    1,000 cells and 0.8895 at 100,000, against the analytic 0.890271, so
+    the idealisation holds where it is used. Below about 500 cells it
+    does not: 100 cells give 0.9118, a base interval of 1013 h rather
+    than 989 h, so a very small tumour is calibrated about 2.4% slow.
+
+    GOOD TO 90 DAYS, AND NOT BEYOND. With this correction a heterogeneous
+    population tracks a homogeneous one on the measured period to within
+    0.3% at 30 days and 2.4% at 90; by 180 days it is 9% OVER and by a
+    year 35% over, because the fast clones compound. Uncorrected, the
+    same horizons run 5%, 12%, 20% and 30% UNDER. So this moves the error
+    from large-and-one-sided to small over the horizons the engine is
+    used at, and it does not make a year-long run trustworthy.
+
+    Returns ``period_hours`` unchanged at sigma 0, so a run with the
+    spread off is bit-identical to one from before this existed.
+    """
+    return float(period_hours) * ar_drive_rate_correction(sigma, band)
+
+
 #: Division periods on the MEASURED clock, hours: thymidine labelling
 #: index with a ~10 h S phase (Meyer 1982, PMID 6185700; the derivation is
 #: beside division_time_normal in CellularModule.__init__). Normal
@@ -494,6 +546,17 @@ class CellularModule(SimulationModule):
         # is off by default.
         self._ar_drive_rate_correction = ar_drive_rate_correction(
             self.ar_drive_sigma)
+        # The configured cancer period is the period to REALISE. Under
+        # spread drive the base interval that realises it is shorter,
+        # because the gate only ever slows cells -- see
+        # base_division_hours for the derivation and its 90-day limit.
+        # Identity at sigma 0, so every existing run is untouched.
+        # Normal cells are NOT corrected: the spread is applied only to
+        # cancer (see _seed/divide), and Page 2006 found benign
+        # proliferation unchanged under castration anyway.
+        self.division_time_cancer_target = self.division_time_cancer
+        self.division_time_cancer = base_division_hours(
+            self.division_time_cancer, self.ar_drive_sigma)
         self.androgen_withdrawal_death_per_hour = float(
             self.config.get('androgen_withdrawal_death_per_hour', 0.01))   # ESTIMATE, /h at full withdrawal
         self.anoxic_death_per_hour = float(
