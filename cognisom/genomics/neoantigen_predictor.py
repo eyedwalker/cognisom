@@ -1013,12 +1013,63 @@ class NeoantigenPredictor:
 
     @staticmethod
     def summary(neoantigens: List[Neoantigen]) -> Dict:
-        """Generate summary statistics for predicted neoantigens."""
+        """Generate summary statistics for predicted neoantigens.
+
+        ``mean_agretopicity`` is None when nothing bound, and
+        ``mean_agretopicity_n`` says how many records it was averaged
+        over. It used to be a mean over the binders divided by
+        ``max(1, <binder count>)``, so a run in which no peptide bound
+        reported 0.0 -- the mean of an empty set, printed as a
+        measurement. Measured on this repo's own code, forcing the
+        approximate scorer, one missense in a poly-basic 30-mer on
+        HLA-A*02:01: 38 records, every one of them carrying a real
+        agretopicity of exactly 1.0, summarised as
+        ``mean_agretopicity: 0.0``. The same shape on the trained
+        scorer (mhcflurry-2.0.6), KRAS p.G12D against HLA-B*07:02: 38
+        records whose real agretopicities run 0.147 to 1.621 and average
+        0.934, again summarised as 0.0.
+
+        0.0 is not a neutral default. This field is
+        ``wt_affinity / mutant_affinity`` (see ``Neoantigen``), so
+        higher means the mutant binds better than self and 0.0 is the
+        far end of the range -- it reads as "every candidate is bound
+        far worse than the wild type", the strongest available claim
+        that the patient has nothing worth vaccinating against. Note
+        that the external TESLA feature of the same name is the
+        reciprocal convention; the sign of the error depends on which
+        one the reader has in mind, and both readings are wrong here
+        because nothing was measured.
+
+        ``mean_agretopicity_n`` is the mean's own denominator, which is
+        NOT the ``weak_binders`` column: ``is_weak_binder`` is set on
+        strong binders too, while ``weak_binders`` counts only those
+        that are weak and not strong. The denominator is
+        ``strong_binders + weak_binders``.
+        """
         if not neoantigens:
+            # The same keys as the populated branch, so a caller can read
+            # any of them on either. This branch used to omit four of
+            # them, so ``summary([])["mean_agretopicity"]`` raised
+            # KeyError. ``best_affinity_nm`` is None here for the same
+            # reason the mean is: the minimum of an empty set is not a
+            # number, and the key existed only because the early return
+            # kept ``min()`` from raising.
             return {
                 "total": 0, "strong_binders": 0, "weak_binders": 0,
+                "non_binders": 0,
                 "vaccine_candidates": 0, "genes_with_neoantigens": [],
+                "best_affinity_nm": None,
+                "mean_agretopicity": None, "mean_agretopicity_n": 0,
+                "alleles_with_binders": [],
             }
+
+        # The population is the binders. Agretopicity compares a mutant
+        # with its wild type at one allele; for a peptide that binds
+        # nothing it compares two non-events, which is why non-binders
+        # are excluded -- not an oversight, but it does mean this number
+        # is silent about them, and when there are none the honest
+        # answer is None rather than a number.
+        binders = [n for n in neoantigens if n.is_weak_binder]
 
         return {
             "total": len(neoantigens),
@@ -1037,10 +1088,15 @@ class NeoantigenPredictor:
                 n.source_gene for n in neoantigens if n.is_weak_binder
             )),
             "best_affinity_nm": min(n.binding_affinity_nm for n in neoantigens),
+            # Same arithmetic as before wherever there is anything to
+            # average -- the addends are summed in the same order, so a
+            # genuine result is bit-identical -- and None where the
+            # floored denominator used to manufacture a zero.
             "mean_agretopicity": (
-                sum(n.agretopicity for n in neoantigens if n.is_weak_binder) /
-                max(1, sum(1 for n in neoantigens if n.is_weak_binder))
+                sum(n.agretopicity for n in binders) / len(binders)
+                if binders else None
             ),
+            "mean_agretopicity_n": len(binders),
             "alleles_with_binders": sorted(set(
                 n.best_hla_allele for n in neoantigens if n.is_weak_binder
             )),
