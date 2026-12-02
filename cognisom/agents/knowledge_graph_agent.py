@@ -60,19 +60,62 @@ class GraphMaintenanceReport:
             self.timestamp = time.time()
 
     @property
-    def health_score(self) -> float:
-        """Graph health score (0-1, higher is better)."""
-        total_issues = (self.duplicates_found + self.orphans_found +
-                       self.contradictions_found * 2)  # Contradictions weighted
+    def health_score(self) -> Optional[float]:
+        """Share of the graph free of UNRESOLVED issues, or None if unknown.
+
+        Four things were wrong here, and the first is the one that
+        mattered. It returned 1.0 when ``entities_scanned`` was 0, so an
+        empty or mis-pathed store printed "Knowledge Graph HEALTHY
+        (score: 1.00)" and agents/orchestrator.py rendered "Graph
+        health: 1.00". The health of nothing is not perfect, it is
+        unknown -- None now. The production entity library is never
+        empty, so a zero here means the scan did not reach the store,
+        which is the opposite of clean.
+
+        It counted issues FOUND rather than issues LEFT, so a run that
+        merged every duplicate scored exactly the same as one that
+        merged none: doing the work could not show up in the number. It
+        counts the residue now.
+
+        ``missing_links_found`` was left out of the total with nothing
+        saying so. It is counted, net of those added.
+
+        And the penalty is capped at 0.5, so the range is 0.5-1.0 and
+        never the "0-1" the old docstring advertised. The cap is kept --
+        it stops a handful of pathological entities dominating -- but
+        0.5 does not mean "half healthy", it means "at or past the cap",
+        and ``health_is_capped`` is how a caller tells those apart.
+        """
         if self.entities_scanned == 0:
-            return 1.0
-        penalty = min(total_issues / self.entities_scanned, 0.5)
-        return 1.0 - penalty
+            return None
+        unresolved = (
+            max(0, self.duplicates_found - self.duplicates_merged)
+            + max(0, self.orphans_found - self.orphans_linked)
+            + max(0, self.missing_links_found - self.missing_links_added)
+            # Nothing in this agent resolves a contradiction, so every one
+            # found is unresolved by construction. Still weighted double.
+            + self.contradictions_found * 2
+        )
+        return 1.0 - min(unresolved / self.entities_scanned, 0.5)
+
+    @property
+    def health_is_capped(self) -> bool:
+        """True when the score sits at the 0.5 floor, so it understates."""
+        score = self.health_score
+        return score is not None and score <= 0.5
 
     def summary(self) -> str:
-        health = "HEALTHY" if self.health_score >= 0.9 else "NEEDS ATTENTION"
+        score = self.health_score
+        if score is None:
+            head = ("Knowledge Graph HEALTH UNKNOWN -- 0 entities scanned, "
+                    "which means the store was not reached, not that it is "
+                    "clean")
+        else:
+            health = "HEALTHY" if score >= 0.9 else "NEEDS ATTENTION"
+            at_cap = ", at the penalty floor" if self.health_is_capped else ""
+            head = f"Knowledge Graph {health} (score: {score:.2f}{at_cap})"
         lines = [
-            f"Knowledge Graph {health} (score: {self.health_score:.2f})",
+            head,
             f"  Scanned: {self.entities_scanned} entities, "
             f"{self.relationships_scanned} relationships",
             f"  Duplicates: {self.duplicates_found} found, "

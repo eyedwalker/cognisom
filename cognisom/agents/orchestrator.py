@@ -209,7 +209,14 @@ class AgentOrchestrator:
                 report = agent.maintain(auto_fix=self._auto_fix)
                 result.issues_count = len([i for i in report.issues if i.severity == "error"])
                 result.actions_taken = report.duplicates_merged + report.orphans_linked
-                result.summary = f"Graph health: {report.health_score:.2f}"
+                score = report.health_score
+                # None means 0 entities were scanned, which is a scan that
+                # did not reach the store. This line used to render that
+                # as "Graph health: 1.00", the most reassuring possible
+                # summary of having looked at nothing.
+                result.summary = (
+                    f"Graph health: {score:.2f}" if score is not None
+                    else "Graph health: UNKNOWN (0 entities scanned)")
 
             elif name == "ontology":
                 report = agent.full_audit()
