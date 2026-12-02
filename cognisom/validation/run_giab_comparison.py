@@ -35,17 +35,14 @@ def run(cmd):
     return result.stdout.strip()
 
 
-def count_variants(vcf_path):
-    """Count non-header lines in VCF."""
-    result = run(f"grep -cv '^#' {vcf_path} 2>/dev/null || echo 0")
-    return int(result)
-
-
-def calculate_metrics(tp, fp, fn):
-    precision = tp / max(1, tp + fp)
-    recall = tp / max(1, tp + fn)
-    f1 = 2 * precision * recall / max(0.0001, precision + recall)
-    return precision, recall, f1
+# One implementation, imported rather than copied. Both of these were
+# duplicated verbatim here, so the `|| echo 0` and the `max(1, ...)` had
+# to be found and fixed twice -- and a fix to one left the other wrong.
+# See giab_benchmark for why a missing file is None and not 0.
+from cognisom.validation.giab_benchmark import (  # noqa: E402
+    calculate_metrics,
+    count_variants,
+)
 
 
 def run_comparison(call_vcf):

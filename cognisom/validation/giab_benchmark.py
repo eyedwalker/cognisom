@@ -53,28 +53,28 @@ class BenchmarkResult:
     indels: int = 0
 
     # Accuracy (from GIAB comparison)
-    true_positives: int = 0
-    false_positives: int = 0
-    false_negatives: int = 0
-    precision: float = 0.0
-    recall: float = 0.0
-    f1: float = 0.0
+    true_positives: Optional[int] = None
+    false_positives: Optional[int] = None
+    false_negatives: Optional[int] = None
+    precision: Optional[float] = None
+    recall: Optional[float] = None
+    f1: Optional[float] = None
 
     # SNP-specific
-    snp_tp: int = 0
-    snp_fp: int = 0
-    snp_fn: int = 0
-    snp_precision: float = 0.0
-    snp_recall: float = 0.0
-    snp_f1: float = 0.0
+    snp_tp: Optional[int] = None
+    snp_fp: Optional[int] = None
+    snp_fn: Optional[int] = None
+    snp_precision: Optional[float] = None
+    snp_recall: Optional[float] = None
+    snp_f1: Optional[float] = None
 
     # Indel-specific
-    indel_tp: int = 0
-    indel_fp: int = 0
-    indel_fn: int = 0
-    indel_precision: float = 0.0
-    indel_recall: float = 0.0
-    indel_f1: float = 0.0
+    indel_tp: Optional[int] = None
+    indel_fp: Optional[int] = None
+    indel_fn: Optional[int] = None
+    indel_precision: Optional[float] = None
+    indel_recall: Optional[float] = None
+    indel_f1: Optional[float] = None
 
     def to_dict(self) -> Dict:
         return {
@@ -97,29 +97,82 @@ class BenchmarkResult:
                 "true_positives": self.true_positives,
                 "false_positives": self.false_positives,
                 "false_negatives": self.false_negatives,
-                "precision": round(self.precision, 4),
-                "recall": round(self.recall, 4),
-                "f1": round(self.f1, 4),
+                "precision": _rounded(self.precision),
+                "recall": _rounded(self.recall),
+                "f1": _rounded(self.f1),
             },
             "snp_accuracy": {
-                "precision": round(self.snp_precision, 4),
-                "recall": round(self.snp_recall, 4),
-                "f1": round(self.snp_f1, 4),
+                "precision": _rounded(self.snp_precision),
+                "recall": _rounded(self.snp_recall),
+                "f1": _rounded(self.snp_f1),
             },
             "indel_accuracy": {
-                "precision": round(self.indel_precision, 4),
-                "recall": round(self.indel_recall, 4),
-                "f1": round(self.indel_f1, 4),
+                "precision": _rounded(self.indel_precision),
+                "recall": _rounded(self.indel_recall),
+                "f1": _rounded(self.indel_f1),
             },
             "citation": "Zook et al. Nature Biotechnology 2019; GIAB v4.2.1",
         }
 
 
-def calculate_metrics(tp: int, fp: int, fn: int):
-    """Calculate precision, recall, F1 from confusion matrix."""
-    precision = tp / max(1, tp + fp)
-    recall = tp / max(1, tp + fn)
-    f1 = 2 * precision * recall / max(0.0001, precision + recall)
+def _rounded(value: Optional[float], digits: int = 4) -> Optional[float]:
+    """Round, or keep None. `round(None, 4)` raises, and a metric that is
+    undefined has to survive export as null rather than as a number."""
+    return None if value is None else round(value, digits)
+
+
+def count_variants(vcf_path: str) -> Optional[int]:
+    """Records in a VCF, or None if the file is not there.
+
+    The distinction is the point. This used to shell out to
+    ``grep -cv '^#' path 2>/dev/null || echo 0``, so a file that
+    ``bcftools isec`` never produced returned 0 -- the same answer as a
+    file that genuinely contains no variants. Downstream, a 0 in the
+    false-positive slot is not a neutral value: it is a precision of
+    exactly 1.0.
+    """
+    if not os.path.exists(vcf_path):
+        return None
+    with open(vcf_path) as handle:
+        return sum(1 for line in handle if not line.startswith("#"))
+
+
+def calculate_metrics(tp: Optional[int], fp: Optional[int],
+                      fn: Optional[int]):
+    """Precision, recall and F1, or None where they are undefined.
+
+    Each may be None, meaning the corresponding isec output could not be
+    counted. An unknown count is NOT zero: `calculate_metrics(1000, None,
+    5)` has no precision, where treating the None as 0 would report 1.0.
+
+    The previous form divided by ``max(1, tp + fp)`` and
+    ``max(0.0001, precision + recall)``. Those guards exist only to avoid
+    a ZeroDivisionError, and what they actually did was print an
+    UNDEFINED ratio as a measured 0.0: with nothing compared at all, the
+    benchmark reported precision 0.0, recall 0.0 and F1 0.0 rather than
+    admitting it had compared nothing.
+
+    A caller that got everything wrong -- tp 0 with real fp and fn -- is a
+    different case, and still scores a defined 0.0.
+    """
+    def ratio(numerator, denominator_parts):
+        if any(p is None for p in denominator_parts):
+            return None
+        denominator = sum(denominator_parts)
+        if denominator == 0:
+            return None
+        return numerator / denominator
+
+    precision = ratio(tp, (tp, fp))
+    recall = ratio(tp, (tp, fn))
+
+    if precision is None or recall is None:
+        f1 = None
+    elif precision + recall == 0:
+        f1 = 0.0
+    else:
+        f1 = 2 * precision * recall / (precision + recall)
+
     return precision, recall, f1
 
 
@@ -230,7 +283,12 @@ class GIABBenchmarkRunner:
             f'echo "r1_exists=$(test -f {self.FASTQ_DIR}/NA12878_30x_R1.fastq.gz && echo true || echo false)"',
             f'echo "r2_exists=$(test -f {self.FASTQ_DIR}/NA12878_30x_R2.fastq.gz && echo true || echo false)"',
             'echo "docker_exists=$(docker images --format "{{.Repository}}:{{.Tag}}" | '
-            f'grep -c parabricks || echo 0)"',
+            # `|| true` rather than `|| echo 0`: grep -c already prints 0
+            # and then exits 1, so the old form appended a SECOND zero and
+            # this field came back as "0\n0". Harmless here -- it is a
+            # readiness probe where 0 really does mean "none found" -- but
+            # it is the same mistake as the counts in _comparison_script.
+            f'grep -c parabricks || true)"',
         ])
         if not output:
             return {"ready": False, "error": "Cannot reach GPU instance"}
@@ -259,7 +317,22 @@ class GIABBenchmarkRunner:
         if vcf_path is None:
             vcf_path = f"{self.OUTPUT_DIR}/NA12878_deepvariant.vcf"
 
-        script = f"""#!/bin/bash
+        script = self._comparison_script(vcf_path)
+        output = self._run_ssm([script], timeout=3600)
+        if not output:
+            return None
+
+        return self._parse_comparison_output(output)
+
+    def _comparison_script(self, vcf_path: str) -> str:
+        """The remote bash script, separated so its text is testable.
+
+        It used to be inlined in run_comparison, which meant the only way
+        to check what it does to a missing file was to run bcftools on a
+        GPU box. The `count_or_na` helper below is the whole reason this
+        is worth extracting.
+        """
+        return f"""#!/bin/bash
 set -e
 echo "=== GIAB Benchmark Comparison ==="
 echo "VCF: {vcf_path}"
@@ -280,6 +353,26 @@ if [[ "{vcf_path}" != *.gz ]]; then
     CALL_VCF="{vcf_path}.gz"
 fi
 
+# Count records in a VCF, or print NA if the file is not there.
+#
+# Every count below used to be `grep -cv "^#" f 2>/dev/null || echo 0`.
+# That made a file bcftools never produced indistinguishable from one
+# that is genuinely empty, and both came back 0 -- so a comparison that
+# half failed reported zero false positives, which downstream is a
+# precision of exactly 1.0. It also swallowed the error: the pipeline
+# exits 0, so nothing upstream could tell the run had gone wrong.
+#
+# `grep -c` exits 1 when the count is zero, which is why the old form
+# needed a `||` at all; `|| true` keeps grep's own "0" instead of
+# appending a second one.
+count_or_na() {{
+    if [ -f "$1" ]; then
+        grep -cv "^#" "$1" || true
+    else
+        echo NA
+    fi
+}}
+
 # Filter to PASS variants in high-confidence regions
 mkdir -p {self.COMPARISON_DIR}
 rm -rf {self.COMPARISON_DIR}/*
@@ -296,9 +389,9 @@ bcftools isec -p {self.COMPARISON_DIR}/isec_all \\
 
 # Count overall
 echo "=== OVERALL ==="
-FN=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_all/0000.vcf 2>/dev/null || echo 0)
-FP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_all/0001.vcf 2>/dev/null || echo 0)
-TP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_all/0002.vcf 2>/dev/null || echo 0)
+FN=$(count_or_na {self.COMPARISON_DIR}/isec_all/0000.vcf)
+FP=$(count_or_na {self.COMPARISON_DIR}/isec_all/0001.vcf)
+TP=$(count_or_na {self.COMPARISON_DIR}/isec_all/0002.vcf)
 echo "TP=$TP FP=$FP FN=$FN"
 
 # SNP-specific comparison
@@ -310,9 +403,9 @@ tabix -p vcf {self.COMPARISON_DIR}/calls_snps.vcf.gz
 bcftools isec -p {self.COMPARISON_DIR}/isec_snps \\
     {self.COMPARISON_DIR}/truth_snps.vcf.gz {self.COMPARISON_DIR}/calls_snps.vcf.gz \\
     -R {self.TRUTH_BED}
-SNP_FN=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_snps/0000.vcf 2>/dev/null || echo 0)
-SNP_FP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_snps/0001.vcf 2>/dev/null || echo 0)
-SNP_TP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_snps/0002.vcf 2>/dev/null || echo 0)
+SNP_FN=$(count_or_na {self.COMPARISON_DIR}/isec_snps/0000.vcf)
+SNP_FP=$(count_or_na {self.COMPARISON_DIR}/isec_snps/0001.vcf)
+SNP_TP=$(count_or_na {self.COMPARISON_DIR}/isec_snps/0002.vcf)
 echo "SNP_TP=$SNP_TP SNP_FP=$SNP_FP SNP_FN=$SNP_FN"
 
 # Indel-specific comparison
@@ -324,17 +417,17 @@ tabix -p vcf {self.COMPARISON_DIR}/calls_indels.vcf.gz
 bcftools isec -p {self.COMPARISON_DIR}/isec_indels \\
     {self.COMPARISON_DIR}/truth_indels.vcf.gz {self.COMPARISON_DIR}/calls_indels.vcf.gz \\
     -R {self.TRUTH_BED}
-INDEL_FN=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_indels/0000.vcf 2>/dev/null || echo 0)
-INDEL_FP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_indels/0001.vcf 2>/dev/null || echo 0)
-INDEL_TP=$(grep -cv "^#" {self.COMPARISON_DIR}/isec_indels/0002.vcf 2>/dev/null || echo 0)
+INDEL_FN=$(count_or_na {self.COMPARISON_DIR}/isec_indels/0000.vcf)
+INDEL_FP=$(count_or_na {self.COMPARISON_DIR}/isec_indels/0001.vcf)
+INDEL_TP=$(count_or_na {self.COMPARISON_DIR}/isec_indels/0002.vcf)
 echo "INDEL_TP=$INDEL_TP INDEL_FP=$INDEL_FP INDEL_FN=$INDEL_FN"
 
 # VCF stats
 echo "=== VCF_STATS ==="
-TOTAL=$(grep -cv "^#" $CALL_VCF 2>/dev/null || echo 0)
-PASS_COUNT=$(bcftools view -f PASS $CALL_VCF | grep -cv "^#" 2>/dev/null || echo 0)
-TOTAL_SNPS=$(bcftools view -v snps -f PASS $CALL_VCF | grep -cv "^#" 2>/dev/null || echo 0)
-TOTAL_INDELS=$(bcftools view -v indels -f PASS $CALL_VCF | grep -cv "^#" 2>/dev/null || echo 0)
+TOTAL=$(count_or_na $CALL_VCF)
+PASS_COUNT=$(bcftools view -f PASS $CALL_VCF | grep -cv "^#" || true)
+TOTAL_SNPS=$(bcftools view -v snps -f PASS $CALL_VCF | grep -cv "^#" || true)
+TOTAL_INDELS=$(bcftools view -v indels -f PASS $CALL_VCF | grep -cv "^#" || true)
 echo "TOTAL=$TOTAL PASS=$PASS_COUNT SNPS=$TOTAL_SNPS INDELS=$TOTAL_INDELS"
 
 echo "=== DONE ==="
@@ -364,6 +457,14 @@ echo "=== DONE ==="
                 for pair in line.split():
                     if "=" in pair:
                         k, v = pair.split("=", 1)
+                        if v == "NA":
+                            # count_or_na emits NA when bcftools never
+                            # produced the file. Left as the string "NA"
+                            # it would reach calculate_metrics and blow up
+                            # there; as 0 it would read as "no errors of
+                            # that kind", which is the bug this replaced.
+                            result[f"{section}_{k.lower()}"] = None
+                            continue
                         try:
                             result[f"{section}_{k.lower()}"] = int(v)
                         except ValueError:
@@ -391,25 +492,25 @@ echo "=== DONE ==="
         br.indels = raw.get("vcf_stats_indels", 0)
 
         # Overall accuracy
-        br.true_positives = raw.get("overall_tp", 0)
-        br.false_positives = raw.get("overall_fp", 0)
-        br.false_negatives = raw.get("overall_fn", 0)
+        br.true_positives = raw.get("overall_tp")
+        br.false_positives = raw.get("overall_fp")
+        br.false_negatives = raw.get("overall_fn")
         br.precision, br.recall, br.f1 = calculate_metrics(
             br.true_positives, br.false_positives, br.false_negatives
         )
 
         # SNP accuracy
-        br.snp_tp = raw.get("snp_snp_tp", 0)
-        br.snp_fp = raw.get("snp_snp_fp", 0)
-        br.snp_fn = raw.get("snp_snp_fn", 0)
+        br.snp_tp = raw.get("snp_snp_tp")
+        br.snp_fp = raw.get("snp_snp_fp")
+        br.snp_fn = raw.get("snp_snp_fn")
         br.snp_precision, br.snp_recall, br.snp_f1 = calculate_metrics(
             br.snp_tp, br.snp_fp, br.snp_fn
         )
 
         # Indel accuracy
-        br.indel_tp = raw.get("indel_indel_tp", 0)
-        br.indel_fp = raw.get("indel_indel_fp", 0)
-        br.indel_fn = raw.get("indel_indel_fn", 0)
+        br.indel_tp = raw.get("indel_indel_tp")
+        br.indel_fp = raw.get("indel_indel_fp")
+        br.indel_fn = raw.get("indel_indel_fn")
         br.indel_precision, br.indel_recall, br.indel_f1 = calculate_metrics(
             br.indel_tp, br.indel_fp, br.indel_fn
         )
