@@ -249,10 +249,25 @@ class SimulationValidationAgent:
                     matched += 1
 
             result.matched_points = matched
-            result.actual_error_pct = np.mean(errors) if errors else 0.0
-            result.passed = result.actual_error_pct <= result.tolerance_pct
-            result.details = f"Mean error: {result.actual_error_pct:.1f}%, " \
-                           f"matched {matched}/{len(data_points)} points"
+            if not errors:
+                # NOTHING WAS COMPARED. The loop above breaks as soon as
+                # the simulation runs out of values, so an empty or short
+                # sim_values leaves errors empty -- and `np.mean(errors)
+                # if errors else 0.0` then reported a mean error of 0.0,
+                # which passed the tolerance. A benchmark that compared
+                # no points at all declared perfect agreement.
+                result.actual_error_pct = 100.0
+                result.passed = False
+                result.details = (
+                    f"NOT RUN: the simulation returned {len(sim_values)} "
+                    f"values for {len(data_points)} benchmark points, so "
+                    "no point could be compared")
+            else:
+                result.actual_error_pct = float(np.mean(errors))
+                result.passed = result.actual_error_pct <= result.tolerance_pct
+                result.details = (
+                    f"Mean error: {result.actual_error_pct:.1f}%, "
+                    f"matched {matched}/{len(data_points)} points")
 
         except Exception as e:
             result.passed = False

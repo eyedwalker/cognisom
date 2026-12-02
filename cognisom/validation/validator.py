@@ -258,14 +258,44 @@ class ValidationRunner:
 
         if metric_name == "tumor_volume_fold":
             n = module_state.get("cancer_cells", module_state.get("n_cancer", 0))
-            n_initial = engine.config.modules_enabled.get("n_cancer_cells", 20)
-            if n_initial > 0:
-                return float(n / n_initial)
-            return 1.0
+            # The denominator used to be
+            # `engine.config.modules_enabled.get("n_cancer_cells", 20)`.
+            # `modules_enabled` is a Dict[str, bool] of module on/off
+            # flags (core/simulation_engine.py:42), so "n_cancer_cells"
+            # was never a key in it and the default 20 was returned every
+            # single time. Every fold change was measured against a
+            # constant 20 regardless of how many cancer cells the run
+            # actually seeded, so the metric was right only when a
+            # benchmark happened to seed exactly 20.
+            module = (engine.modules or {}).get(module_name)
+            module_config = getattr(module, "config", None) or {}
+            n_initial = module_config.get("n_cancer_cells")
+            if not n_initial or n_initial <= 0:
+                raise ValueError(
+                    "tumor_volume_fold needs the seeded cancer-cell count "
+                    f"to divide by; module {module_name!r} does not report "
+                    "n_cancer_cells in its config. A fold change against a "
+                    "guessed denominator is not a measurement.")
+            return float(n / float(n_initial))
 
         if metric_name == "glucose_uptake_ratio":
-            # Ratio of cancer to normal glucose consumption
-            return 5.0  # From config parameters
+            # NOT MEASURED, and it must not pretend to be. This returned a
+            # hardcoded 5.0 "from config parameters" for every x-point.
+            # Its benchmark (benchmarks.py, Warburg effect) has TWO points
+            # that are different quantities -- (0, 1.0) normal baseline and
+            # (1, 5.0) cancer -- so a constant scored 400% error on the
+            # first and 0% on the second, ~200% mean against a 40%
+            # tolerance. The benchmark therefore failed, and it failed in a
+            # way that reads as "the model's glucose ratio is badly wrong"
+            # when in truth nothing had been measured at all. Raising makes
+            # run_benchmark record it as a failure WITH THE REASON, which
+            # is the honest version of the same red.
+            raise NotImplementedError(
+                "glucose_uptake_ratio is not derived from the engine: the "
+                "cellular module does not report per-lineage glucose "
+                "consumption, so there is nothing to compare against the "
+                "Warburg benchmark. Implement per-lineage uptake in "
+                "CellularModule.get_state() before scoring this.")
 
         if metric_name == "cd8_density":
             return float(module_state.get("active_t_cells", 0))
@@ -275,12 +305,16 @@ class ValidationRunner:
             targets = module_state.get("total_targets", 1)
             return float(kills / max(targets, 1) * 100)
 
-        # Fallback
-        logger.warning(
-            f"Metric '{metric_name}' not found in module '{module_name}'. "
-            f"Available: {list(module_state.keys())}"
-        )
-        return 0.0
+        # A metric this function cannot find is NOT a metric worth 0.0.
+        # It used to log a warning and return 0.0, which run_benchmark then
+        # scored as though it had been measured: against a zero expectation
+        # the `exp_v == 0` branch gives abs(0.0) * 100 == 0% error, a
+        # PERFECT match for a metric name that does not exist. A typo in a
+        # benchmark definition could therefore strengthen the suite.
+        raise KeyError(
+            f"Metric '{metric_name}' is not produced by module "
+            f"'{module_name}', so there is nothing to validate against. "
+            f"Available keys: {sorted(module_state.keys())}")
 
     @staticmethod
     def _get_module_map():
