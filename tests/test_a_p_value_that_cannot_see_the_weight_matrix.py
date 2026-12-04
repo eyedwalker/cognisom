@@ -406,9 +406,18 @@ def test_an_empty_weight_matrix_has_no_null():
 
 # ── the fix did not move a valid input ───────────────────────────────
 
-def test_morans_i_is_bit_identical_for_every_gene_with_variation(section):
-    """Only the p-value changed. These reprs are from the committed
+def test_morans_i_is_unchanged_for_every_gene_with_variation(section):
+    """Only the p-value changed. These values are from the committed
     version, run side by side against this one.
+
+    NOT exact equality. This asserted `== before` and passed on arm64
+    while failing CI on linux x86-64 by 3e-17 relative -- 0.21615732487520922
+    against ...925 for CD8A -- because the two platforms sum the same
+    products in a different order. The CLAIM is that rewriting the
+    significance test left Moran's I alone, and a change that actually
+    touched the statistic would move it in the third decimal, not the
+    seventeenth. rel=1e-12 is still five orders of magnitude tighter than
+    any real change and does not depend on the CPU.
     """
     unchanged = {
         "CD8A": 0.21615732487520925,
@@ -426,7 +435,8 @@ def test_morans_i_is_bit_identical_for_every_gene_with_variation(section):
         "CD68": 0.10744517172369467,
     }
     for gene, before in unchanged.items():
-        assert section.compute_spatial_stats(gene).morans_i == before, gene
+        assert section.compute_spatial_stats(gene).morans_i == pytest.approx(
+            before, rel=1e-12), gene
 
 
 def test_the_hotspot_counts_are_unchanged(section):
