@@ -493,8 +493,11 @@ with tab_validate:
                            help="Agreement between the COHORT MEANS, not "
                                 "per-patient accuracy: two cohorts can share "
                                 "a mean while every patient is wrong. The "
-                                "per-patient figure is the TMB correlation "
-                                "reported elsewhere (r=0.9998, n=427).")
+                                "per-patient figure is the TMB "
+                                "correlation on the methods page, which "
+                                "is where that number is maintained; "
+                                "repeating it here would be a second "
+                                "copy to keep in step.")
             if hasattr(summary, 'total_ar_treated') and summary.total_ar_treated > 0:
                 ar_pct = summary.ar_mutations_detected / summary.total_ar_treated * 100
                 bc4.metric("AR Mutations in AR-Treated",
