@@ -7,8 +7,8 @@ so with IEDB unreachable every peptide became an observed non-binder: the
 reference side of the comparison collapsed to a constant.
 
 The consequence, on the public validation page, was Concordance 100% and
-Specificity 100% for a predictor that had called all fourteen
-experimentally validated epitopes in the panel non-binders -- with zero
+Specificity 100% for a predictor that had called all fifteen
+experimentally validated binders in the panel non-binders -- with zero
 network contact. A 20-cell block sat under a heatmap axis labelled "Actual
 Non-binder", and Sensitivity showed 0% from `TP / max(1, TP + FN)` with
 TP and FN both zero, an undefined ratio printed as a score.
@@ -185,6 +185,13 @@ def test_the_panel_carries_both_binders_and_negative_controls():
 
     assert labels.count("non") >= 3, "negative controls"
     assert sum(1 for x in labels if x in ("strong", "weak")) >= 10
+
+    # Pinned exactly because the module docstring and the validation page
+    # both quote it in words ("all fifteen", "15 validated binders"). The
+    # prose said fourteen while the panel held fifteen; adding an epitope
+    # must fail here so the prose is corrected with it.
+    assert len(VALIDATION_EPITOPES) == 20
+    assert sum(1 for x in labels if x in ("strong", "weak")) == 15
 
 
 # ── an empty summary does not read as a score ───────────────────────

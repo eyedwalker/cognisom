@@ -218,7 +218,9 @@ with st.expander("Step 6: DeepVariant (Germline Variant Calling)"):
            - **Homozygous alternate** (1/1) — two copies of the variant
         3. Output: A VCF file with all variant calls and confidence scores
 
-        **Why DeepVariant over GATK HaplotypeCaller?**
+        **Why DeepVariant over GATK HaplotypeCaller?** The two figures below
+        are *as published* by the DeepVariant project on GIAB — they are
+        DeepVariant's numbers, **not revalidated** in this repository.
         - Higher accuracy (F1 >99.7% for SNPs on GIAB benchmark)
         - Better indel calling (F1 >99.2%)
         - GPU-accelerated via Parabricks (~20 min vs ~6 hours CPU)
@@ -364,7 +366,8 @@ with st.expander("Step 8: HLA Typing (The Immune Locks)"):
         3. Integer Linear Programming solver finds the optimal 6-allele combination
         4. Output: 4-digit resolution typing (e.g., HLA-A*02:01)
 
-        **Accuracy:** >97% concordance with serological typing.
+        **Accuracy:** >97% concordance with serological typing — *as
+        published* for OptiType (Szolek 2014), **not revalidated** here.
 
         **Current Cognisom status:** Population-frequency assignment (placeholder).
         OptiType integration built, pending installation on GPU server.

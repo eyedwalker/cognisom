@@ -21,9 +21,9 @@ return `50000.0, 50.0` with the comment "Default: non-binder". Downstream
 that was indistinguishable from a measurement, so with IEDB unreachable
 every peptide became an "actual non-binder": the truth side of the
 comparison collapsed to a constant, and the page reported concordance
-100% and specificity 100% for a predictor that had called all fourteen
-experimentally validated epitopes non-binders, with no network contact at
-all. A failed query is now recorded as unavailable and excluded, and the
+100% and specificity 100% for a predictor that had called all fifteen
+experimentally validated binders in the panel non-binders, with no
+network contact at all. A failed query is now recorded as unavailable and excluded, and the
 IEDB-derived figures are None rather than perfect when nothing answered.
 
 IEDB API: http://tools-cluster-interface.iedb.org/tools_api/mhci/
