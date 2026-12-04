@@ -383,11 +383,22 @@ class ARSignalingModule(SimulationModule):
         # discard the entire agonist effect: an F876L cell under
         # enzalutamide is MORE AR-driven than an untreated patient, which
         # is the whole point, and clamping it to "normal" would report a
-        # treated patient as untreated. Downstream this is already
-        # handled correctly -- cellular_module divides by the fraction, so
-        # 3.05 makes the cancer cycle about three times faster, and the
+        # treated patient as untreated. Downstream this is handled
+        # correctly, but NOT the way this comment used to say: it claimed
+        # 3.05 "makes the cancer cycle about three times faster". It does
+        # not. cellular_module's gate divides the interval only while
+        # signalling is BELOW AR_INTACT_ABOVE, so 3.05 leaves it exactly
+        # where 1.00 does -- MEASURED 2026-12-02, 1111.0 h at both. The
+        # gate is one-sided deliberately (Balbas 2013), so the code was
+        # right and the comment was wrong; do not "fix" the gate to match
+        # the old sentence. The rest of it does hold: the
         # androgen-withdrawal hazard only fires below a threshold, so an
         # agonist-driven cell correctly does not die of deprivation.
+        #
+        # Worth knowing before spreading drive: 3.05 times any plausible
+        # drive multiplier is still above the band, so ar_drive_sigma
+        # grades 19,997 of 20,000 F877L carriers not at all. The spread
+        # can only grade cells already at or below the band.
         ceiling = max(1.0, activity)
         suppressed = float(min(ceiling, max(0.0, active)))
         # Intrinsic per-cell drive, applied LAST so the clamp above
