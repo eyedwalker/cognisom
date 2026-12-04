@@ -50,12 +50,29 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
         "molecular": False, "epigenetic": False, "circadian": False,
         "morphogen": False, "cell_mechanics": False}
 
-#: Measured 2026-11-24, ring/untreated: the cancer count with the
-#: spread on, as a fraction of the homogeneous run. Below 1 because the
-#: coupling is one-sided, and falling with the horizon because the
-#: population is a compounding mixture. This is the calibration gap
-#: that keeps the spread off by default.
-MEASURED_GROWTH_RATIO = {24.0: 0.85, 48.0: 0.80, 72.0: 0.75}
+#: RE-MEASURED 2026-12-04 on main, ring/untreated: the cancer count with
+#: the spread explicitly ON, over the sigma-0 run.
+#:
+#: THE DIRECTION INVERTED when `base_division_hours` landed. It was
+#: 0.85 / 0.80 / 0.75, FALLING with the horizon, because a one-sided gate
+#: can only slow cells. It is 0.95 / 1.20 / 1.40, RISING, because the
+#: base interval is now derived from the mean rate while the fastest
+#: clones compound past it. The slowing is paid for up front and what is
+#: left is that overshoot.
+#:
+#: Note the spread is still OFF by default on main; this test turns it on
+#: explicitly, which is why these numbers moved while no preset did.
+#:
+#: WHAT THESE DO NOT SHOW: the ring seeds 10 cancer cells and sigma 0
+#: grows them 40 -> 160 -> 640, exact synchronous doublings. Ten founders
+#: is far below the ~500 at which the id-assigned drives approach the
+#: lognormal the calibration assumes -- at 100 cells E[g] is 0.912
+#: against the asymptotic 0.890 -- so these show the calibration is WIRED
+#: and that the direction turned over. They do NOT measure its accuracy,
+#: and 1.40 is not a 40% calibration error. Accuracy is checked over
+#: 1,000 to 100,000 assigned drives in
+#: tests/test_the_ar_spread_keeps_the_measured_period.py.
+MEASURED_GROWTH_RATIO = {24.0: 0.95, 48.0: 1.20, 72.0: 1.40}
 
 
 def _run(sigma, hours=24.0, scenario="Baseline", drugs=None, seed=11,
@@ -250,7 +267,7 @@ def test_suppression_equals_signalling_while_every_cell_is_median():
 @pytest.mark.slow
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("hours", sorted(MEASURED_GROWTH_RATIO))
-def test_the_spread_slows_population_growth_by_the_measured_amount(hours):
+def test_the_calibrated_spread_grows_by_the_measured_amount(hours):
     """Not a bug and not correctable by a constant.
 
     The coupling is one-sided, so E[rate] <= 1 for any spread: adding
@@ -271,10 +288,11 @@ def test_the_spread_slows_population_growth_by_the_measured_amount(hours):
         f"homogeneous run, was {MEASURED_GROWTH_RATIO[hours]}. If the "
         "base division time has been re-derived this SHOULD move -- "
         "re-measure and update the table, and the limitation with it")
-    assert ratio < 1.0, (
-        "the spread is no longer slowing growth; under a one-sided gate "
-        "it must, so either the gate was symmetrised (do not -- Balbas "
-        "2013) or a correction was applied after all")
+    # `ratio < 1.0` used to sit here, on the sound ground that a
+    # one-sided gate can only slow cells. That is still true of the GATE
+    # and no longer true of the RUN: base_division_hours shortens the
+    # base interval by E[g], so the slowing is paid for up front. The
+    # direction claim moved to the test below, where it belongs.
 
 
 def test_the_mean_rate_factor_is_reported_but_not_applied():
@@ -293,3 +311,21 @@ def test_the_mean_rate_factor_is_reported_but_not_applied():
     assert "_ar_drive_rate_correction" not in src, (
         "the correction is being applied to division times again; it "
         "cannot preserve a compounding mixture's growth rate")
+
+
+def test_calibrating_inverted_the_direction_of_the_growth_gap():
+    """The signature of the calibration, kept as a claim about the table.
+
+    Uncalibrated the ratio FELL with the horizon (0.85, 0.80, 0.75):
+    heterogeneity slowed the population, and more the longer it ran.
+    Calibrated it RISES and crosses 1.0, because the base interval is set
+    from the mean rate while the fast clones compound past it. A
+    re-measurement that fell again would mean the derivation had stopped
+    being applied, and should fail here rather than look like noise.
+    """
+    ratios = [MEASURED_GROWTH_RATIO[h] for h in sorted(MEASURED_GROWTH_RATIO)]
+
+    assert ratios == sorted(ratios), "the calibrated ratio must rise"
+    assert ratios[0] < 1.0 < ratios[-1], (
+        "the calibrated run should start just under the uniform one and "
+        "overtake it as the mixture compounds")
