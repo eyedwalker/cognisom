@@ -367,8 +367,7 @@ LAYERS: Tuple[Layer, ...] = (
               "tumours, then replicated out-of-sample on 493 TCGA "
               "prostate tumours -- the tissue the engine models -- by "
               "changing the cohort and nothing else. Two cohorts run, "
-              "two reported. Still the only mechanism with an external "
-              "test behind it.",
+              "two reported.",
               ("cognisom/validation/hypoxia_mhc1_tcga.py",)),
             C("Androgen receptor and proliferation, against human "
               "tumours", BUILT,
@@ -411,6 +410,29 @@ LAYERS: Tuple[Layer, ...] = (
               "is not patient-to-patient variation.",
               ("cognisom/validation/psa_kinetics.py",
                "tests/test_psa_kinetics_are_judged_by_a_prespecified_rule.py")),
+            C("Target ranking, against the TESLA benchmark", PARTIAL,
+              "The first external test of the TARGETING side rather "
+              "than the simulation's biology. The shipped ranking "
+              "(MHCflurry presentation_score, unchanged and uninspected "
+              "beforehand) scored a median per-patient AUPRC of 0.267 "
+              "on the consortium's 608 peptide-MHC pairs (Wells 2020), "
+              "against 0.134 for the five teams scored on all six "
+              "patients -- the only like-for-like set. Both "
+              "pre-specified bounds held (above 0.086, below 0.30); a "
+              "third prediction, that tumour abundance would improve on "
+              "presentation, was REFUTED and is reported as such. This "
+              "is NOT a leaderboard placement: the 25 teams called "
+              "their own variants from WES and RNA-seq, while TESLA "
+              "handed us the peptide list, so this measures the ranking "
+              "step alone. Six patients, 3-13 positives each, "
+              "per-patient spread 0.103-0.391. The discriminating power "
+              "is MHCflurry's; what is ours is the choice of score and "
+              "the pipeline that produces the candidates. What is new: "
+              "ranking by the MEASURED binding assay is WORSE than "
+              "ranking by predicted presentation on the same 503 rows, "
+              "0.116 against 0.270.",
+              ("cognisom/validation/tesla_ranking_benchmark.py",
+               "tests/test_tesla_ranking_benchmark.py")),
             C("Every kill-path number carries its source or an estimate "
               "label", BUILT, "",
               ("tests/test_kill_calibration.py",
