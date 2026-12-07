@@ -128,7 +128,20 @@ def test_a_departing_cell_lands_in_departures_and_not_in_deaths():
     would pass on a run where it was never exercised."""
     from cognisom.dashboard.engine_runner import EngineRunner
 
-    runner = EngineRunner(tissue="ring", dt=0.05, duration=0.1)
+    # MODS, not the default module set, and NOT merely for speed. Omitting
+    # modules_enabled runs every default-enabled module, which spawns
+    # worker threads (BLAS via numpy/scipy, TensorFlow via the predictor).
+    # This file sorts second in the suite, so that ran immediately before
+    # test_a_drug_selects_for_the_resistant_subclone and
+    # test_a_run_can_name_the_neoantigen_its_t_cells_target -- both of
+    # which fork a multiprocessing pool. Forking a process that already
+    # has threads is unsafe: on Linux, where fork is the default start
+    # method, four of those tests hung in _handle_results until
+    # pytest-timeout killed them, while macOS passed because its default
+    # start method is spawn. The departure claim needs the cellular
+    # module and nothing else, so the narrow set is also the correct one.
+    runner = EngineRunner(tissue="ring", dt=0.05, duration=0.1,
+                          modules_enabled=MODS)
     with redirect_stdout(io.StringIO()):
         runner.build()
         runner.run()
@@ -184,7 +197,8 @@ def test_nothing_ran_means_nothing_claimed():
     """Before a run there is no breakdown, rather than a confident zero
     that reads like 'nothing died'."""
     from cognisom.dashboard.engine_runner import EngineRunner
-    assert EngineRunner(tissue="ring", duration=1).deaths_by_cause() == {}
+    assert EngineRunner(tissue="ring", duration=1,
+                        modules_enabled=MODS).deaths_by_cause() == {}
 
 
 # ── the export carries it, not only the page ─────────────────────────
