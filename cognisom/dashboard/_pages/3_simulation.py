@@ -18,7 +18,8 @@ safe_set_page_config(page_title="Simulation | Cognisom", page_icon="🧬", layou
 from cognisom.auth.middleware import streamlit_page_gate
 user = streamlit_page_gate("3_simulation")
 
-from cognisom.dashboard.engine_runner import EngineRunner, SCENARIOS
+from cognisom.dashboard.engine_runner import (
+    DEATH_CAUSE_LABELS, EngineRunner, SCENARIOS)
 from cognisom.dashboard.sim_request import (
     TISSUE_CHOICES, TISSUE_LABELS, describe_subject, patient_from_session,
     presentation_lines, tissue_caption)
@@ -179,6 +180,12 @@ if run_btn or st.session_state.get("sim_engine_ran"):
         st.session_state["sim_ts"] = runner.get_time_series()
         st.session_state["sim_events"] = runner.event_log
         st.session_state["sim_event_summary"] = runner.get_event_summary()
+        # What killed each cell, read off the events rather than a
+        # counter, and the departures kept apart from them.
+        st.session_state["sim_deaths_by_cause"] = runner.deaths_by_cause()
+        st.session_state["sim_deaths_cancer"] = runner.deaths_by_cause(
+            cell_type="cancer")
+        st.session_state["sim_departures"] = runner.departures_by_destination()
         st.session_state["sim_key_events"] = runner.get_key_events()
         st.session_state["sim_cell_snaps"] = runner.cell_snapshots
         st.session_state["sim_final"] = runner.get_final_state()
@@ -332,6 +339,93 @@ if run_btn or st.session_state.get("sim_engine_ran"):
     fig.update_layout(height=1160, showlegend=True,
                       legend=dict(orientation="h", yanchor="bottom", y=-0.08))
     st.plotly_chart(fig, use_container_width=True)
+
+    # ══════════════════════════════════════════════════════════════
+    # WHY CELLS DIED
+    # ══════════════════════════════════════════════════════════════
+    #
+    # The engine has always named the cause at the moment of death;
+    # until this section nothing carried it out to a reader, so a run
+    # reported "41 deaths" and left the mechanism in the event log.
+    #
+    # The division count sits beside the breakdown deliberately. A drug
+    # that works by slowing the cycle kills almost nobody directly --
+    # on the shipped ring with immune cells on, androgen deprivation
+    # produces a tumour a fraction of the size with NO withdrawal
+    # deaths at all, because the cells that would have died of it were
+    # killed by a T cell first, or were never born. A death breakdown
+    # alone would read as "the drug did nothing", which is the opposite
+    # of what the run shows.
+
+    st.divider()
+    st.subheader("Why cells died")
+
+    _by_cause = st.session_state.get("sim_deaths_by_cause") or {}
+    _cancer_causes = st.session_state.get("sim_deaths_cancer") or {}
+    _departures = st.session_state.get("sim_departures") or {}
+    _total_divisions = int(ts["total_divisions"][-1]) if len(ts["total_divisions"]) else 0
+
+    if not _by_cause:
+        st.info(
+            "No cell died in this run. Deaths are reported by the mechanism "
+            "that caused them, so an empty breakdown means nothing died — "
+            "not that the cause is unknown."
+        )
+    else:
+        _CAUSE_COLOURS = {
+            "hypoxia": "#3498db",
+            "androgen_withdrawal": "#b9770e",
+            "immune_killed": "#16a085",
+            "unknown": "#95a5a6",
+        }
+        _total = sum(_by_cause.values())
+        _causes = list(_by_cause)
+
+        cause_fig = go.Figure()
+        cause_fig.add_trace(go.Bar(
+            x=[_by_cause[c] for c in _causes],
+            y=[DEATH_CAUSE_LABELS.get(c, c) for c in _causes],
+            orientation="h",
+            marker_color=[_CAUSE_COLOURS.get(c, "#7f8c8d") for c in _causes],
+            text=[f"{_by_cause[c]}  ({_by_cause[c] / _total:.0%})"
+                  for c in _causes],
+            textposition="auto",
+            hovertemplate="%{y}: %{x} cells<extra></extra>",
+        ))
+        cause_fig.update_layout(
+            height=90 + 46 * len(_causes),
+            margin=dict(l=10, r=10, t=10, b=30),
+            xaxis_title="Cells",
+            yaxis=dict(autorange="reversed"),
+            showlegend=False,
+        )
+        st.plotly_chart(cause_fig, use_container_width=True)
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Deaths, all causes", f"{_total}")
+        c2.metric("Of those, cancer cells",
+                  f"{sum(_cancer_causes.values())}")
+        c3.metric("Divisions over the run", f"{_total_divisions}")
+
+        st.caption(
+            "Each count is the number of `cell_died` events carrying that "
+            "cause, named by the module that killed the cell — not a "
+            "post-hoc attribution. The parts sum to the engine's own death "
+            "total; a test fails if they ever disagree."
+        )
+        st.caption(
+            "**A treatment can work without appearing here.** Androgen "
+            "deprivation acts mainly on the cell cycle, so its effect shows "
+            "up as divisions that never happened rather than as deaths. "
+            "Read this breakdown against the division count, not alone."
+        )
+
+        if _departures:
+            st.caption(
+                "Left the tissue alive (intravasation, not death): "
+                + ", ".join(f"{n} to {where}"
+                            for where, n in _departures.items())
+            )
 
     # ══════════════════════════════════════════════════════════════
     # 3D TISSUE VIEW

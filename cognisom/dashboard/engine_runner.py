@@ -33,6 +33,33 @@ from cognisom.modules import (
 )
 
 
+# ── What ended a cell ────────────────────────────────────────────────
+
+#: Causes on a CELL_DIED event that are NOT deaths.
+#:
+#: ``CellularModule.depart_cell`` sends a LIVING cell that intravasated
+#: out on CELL_DIED, because every module tracking that cell has to drop
+#: it and that is the channel they all subscribe to. Its docstring warns
+#: that any listener which starts to filter by cause must treat
+#: 'intravasation' as a departure; ``deaths_by_cause`` is that listener.
+#:
+#: Kept here rather than imported from the module so that this file,
+#: which is what the dashboard reads, states the contract it relies on.
+#: A new departure cause must be added here as well, and the
+#: reconciliation test will fail if it is not.
+DEPARTURE_CAUSES = frozenset({"intravasation"})
+
+#: The engine's cause words, in plain English, for display only.
+#: An unlisted cause is shown as-is rather than dropped -- a mechanism
+#: this table has not caught up with must still appear on the page.
+DEATH_CAUSE_LABELS = {
+    "hypoxia": "Starved of oxygen",
+    "androgen_withdrawal": "Androgen withdrawal (the drug)",
+    "immune_killed": "Killed by an immune cell",
+    "unknown": "Cause not recorded",
+}
+
+
 # ── Scenario presets ─────────────────────────────────────────────────
 
 #: Immune cells in the tissue slab, ~3% of its 2,040 cells.
@@ -1352,6 +1379,7 @@ class EngineRunner:
                 "generation": 0,
                 "birth_time": float(birth_time),
                 "death_time": None,
+                "death_cause": None,
                 "cell_type": cell_type,
                 "n_divisions": 0,
                 "mutations": [],
@@ -1391,6 +1419,7 @@ class EngineRunner:
                     "generation": parent["generation"] + 1,
                     "birth_time": when,
                     "death_time": None,
+                    "death_cause": None,
                     "cell_type": ctype,
                     "n_divisions": 0,
                     # A daughter inherits the parent's mutations, which is
@@ -1403,6 +1432,11 @@ class EngineRunner:
                 node = nodes.get(data.get("cell_id"))
                 if node is not None and node["death_time"] is None:
                     node["death_time"] = when
+                    # What ended this cell, in the emitter's own word.
+                    # A departure rides on CELL_DIED too, so this is the
+                    # field that tells a leaf that left the tissue from
+                    # one that was killed -- see deaths_by_cause.
+                    node["death_cause"] = data.get("cause", "unknown")
 
             elif etype == EventTypes.CELL_TRANSFORMED:
                 node = nodes.get(data.get("cell_id"))
@@ -1500,6 +1534,76 @@ class EngineRunner:
         from collections import Counter
         counts = Counter(e["event"] for e in self.event_log)
         return dict(counts)
+
+    def deaths_by_cause(self, cell_type: Optional[str] = None) -> Dict[str, int]:
+        """How many cells died, split by what killed them.
+
+        This is the engine's answer to "why", and it is the event log
+        that answers it rather than a counter: ``_kill_cell`` names a
+        cause at the moment of death ('hypoxia', 'androgen_withdrawal',
+        'immune_killed') and that word rides on the CELL_DIED payload.
+
+        DEPARTURES ARE NOT DEATHS AND ARE EXCLUDED HERE.
+        ``CellularModule.depart_cell`` emits CELL_DIED for a cell that
+        intravasated into a vessel or lymphatic, because every module
+        tracking that cell has to drop it and CELL_DIED is the channel
+        they all listen on. Its own docstring says so, and warns that a
+        listener which starts filtering by cause must treat
+        'intravasation' as a departure. This is that listener. Counting
+        it would overstate the kill and break the reconciliation below.
+
+        The result therefore SUMS TO ``total_deaths``, the engine's own
+        count of deaths, which is what makes the breakdown safe to show
+        beside the total: a cause that goes missing cannot hide inside
+        a larger number, it makes the two disagree.
+        ``test_a_death_says_what_killed_it.py`` asserts that equality.
+
+        Parameters
+        ----------
+        cell_type : str, optional
+            Count only deaths of this cell type ('cancer', 'normal').
+            The reconciliation above holds only for the unfiltered call.
+
+        Returns
+        -------
+        dict
+            cause -> count, ordered most frequent first. Empty before a
+            run, and empty for a run in which nothing died.
+        """
+        from collections import Counter
+
+        counts: Counter = Counter()
+        for entry in self.event_log:
+            if entry.get("event") != EventTypes.CELL_DIED:
+                continue
+            data = entry.get("data") or {}
+            cause = data.get("cause", "unknown")
+            if cause in DEPARTURE_CAUSES:
+                continue
+            if cell_type is not None and data.get("cell_type") != cell_type:
+                continue
+            counts[cause] += 1
+        return dict(counts.most_common())
+
+    def departures_by_destination(self) -> Dict[str, int]:
+        """Living cells that LEFT the tissue, by where they went.
+
+        The other half of :meth:`deaths_by_cause`. Kept separate and
+        named differently because a cell that intravasates is alive when
+        it goes; folding it into a death toll would turn metastatic
+        spread into apparent tumour control, which is the wrong sign.
+        """
+        from collections import Counter
+
+        counts: Counter = Counter()
+        for entry in self.event_log:
+            if entry.get("event") != EventTypes.CELL_DIED:
+                continue
+            data = entry.get("data") or {}
+            if data.get("cause", "unknown") not in DEPARTURE_CAUSES:
+                continue
+            counts[data.get("destination", "unknown")] += 1
+        return dict(counts.most_common())
 
     def get_key_events(self) -> List[dict]:
         """Return high-importance events (kills, metastases, transformations)."""
