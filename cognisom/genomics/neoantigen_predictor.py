@@ -233,6 +233,21 @@ class PredictionDiagnostics:
     genes_with_partial_reference: List[str] = field(default_factory=list)
     mismatch_details: List[str] = field(default_factory=list)
 
+    # The batched binding path was abandoned and scoring fell back to one
+    # MHCflurry call per peptide-allele pair. The answers are still
+    # correct -- it is the same scorer -- but it is the difference between
+    # seconds and many minutes, and _warm_binding_cache's own docstring
+    # records that this loop once blew a 120 s test timeout.
+    #
+    # Recorded because a `logger.warning` is not observable: the only
+    # symptom is time, so the failure surfaces as SOME OTHER test timing
+    # out, which is how it cost a day of bisecting CI on 2026-12-07. A
+    # degradation that changes how long an answer takes, and nothing
+    # about the answer, needs a counter for the same reason the skip
+    # counters above exist.
+    batch_scoring_fell_back: bool = False
+    batch_scoring_failure: Optional[str] = None
+
     variants_with_a_cell_fraction: int = 0
     """How many variants a cancer-cell fraction could be computed for.
 
@@ -275,6 +290,8 @@ class PredictionDiagnostics:
                 set(self.genes_with_partial_reference)
             ),
             "mismatch_details": self.mismatch_details,
+            "batch_scoring_fell_back": self.batch_scoring_fell_back,
+            "batch_scoring_failure": self.batch_scoring_failure,
         }
 
 
@@ -370,6 +387,9 @@ class NeoantigenPredictor:
                 "Batch binding prediction failed (%s); falling back to "
                 "per-peptide scoring.", e,
             )
+            self.diagnostics.batch_scoring_fell_back = True
+            self.diagnostics.batch_scoring_failure = (
+                f"{type(e).__name__}: {e}")
             return
 
         if len(results) != len(pairs):
@@ -378,6 +398,10 @@ class NeoantigenPredictor:
                 "the batch rather than pairing peptides with other "
                 "peptides' affinities.", len(results), len(pairs),
             )
+            self.diagnostics.batch_scoring_fell_back = True
+            self.diagnostics.batch_scoring_failure = (
+                f"batch returned {len(results)} results for "
+                f"{len(pairs)} pairs")
             return
 
         methods = set()
