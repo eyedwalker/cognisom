@@ -613,6 +613,18 @@ if run_btn or st.session_state.get("sim_engine_ran"):
             "total_metastases": ts["total_metastases"][-1],
             "total_events": len(events),
             "event_summary": event_summary,
+            # The death breakdown travels with the export, not just the
+            # page: a number someone quotes from a downloaded file has to
+            # be able to say what mechanism produced it. Divisions sit
+            # beside it because a cycle-acting drug shows up there and
+            # not in the deaths at all.
+            "total_divisions": _total_divisions,
+            "deaths_by_cause": dict(st.session_state.get(
+                "sim_deaths_by_cause") or {}),
+            "cancer_deaths_by_cause": dict(st.session_state.get(
+                "sim_deaths_cancer") or {}),
+            "departures_by_destination": dict(st.session_state.get(
+                "sim_departures") or {}),
         }
         st.download_button("Download Summary (JSON)",
                            json.dumps(summary, indent=2, default=str),

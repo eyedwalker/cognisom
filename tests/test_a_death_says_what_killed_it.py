@@ -185,3 +185,42 @@ def test_nothing_ran_means_nothing_claimed():
     that reads like 'nothing died'."""
     from cognisom.dashboard.engine_runner import EngineRunner
     assert EngineRunner(tissue="ring", duration=1).deaths_by_cause() == {}
+
+
+# ── the export carries it, not only the page ─────────────────────────
+
+
+def test_the_downloaded_summary_names_the_mechanisms_too():
+    """A number read off a downloaded file has to be able to say what
+    produced it. The page's breakdown is useless to someone quoting the
+    run from ``sim_summary.json``, so the export carries the same keys.
+
+    Asserted against the source because the dict is built inside a
+    Streamlit callback that needs a browser session to run; this is the
+    only place the claim is checkable without one. It is still the
+    claim and not a measurement: if the export stops naming causes,
+    this fails.
+    """
+    import ast
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parent.parent / "cognisom" /
+            "dashboard" / "_pages" / "3_simulation.py")
+    tree = ast.parse(page.read_text())
+
+    wanted = {"deaths_by_cause", "cancer_deaths_by_cause",
+              "departures_by_destination", "total_divisions"}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        keys = {k.value for k in node.keys
+                if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+        if "scenario" in keys and "total_events" in keys:
+            assert wanted <= keys, (
+                "the exported run summary dropped the death breakdown: "
+                f"missing {sorted(wanted - keys)}")
+            return
+    raise AssertionError(
+        "could not find the run-summary dict in 3_simulation.py; if the "
+        "export was restructured, re-point this test at it rather than "
+        "deleting it")
