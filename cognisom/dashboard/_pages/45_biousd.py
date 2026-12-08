@@ -19,6 +19,7 @@ thing it writes is the example file, into a temporary directory that is
 deleted at once.
 """
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -36,6 +37,36 @@ VERSION_DOI = "10.5281/zenodo.23700359"
 INSTALL = f'pip install "git+{REPO}@v{biousd.VERSION}"'
 
 _EXAMPLES = Path(biousd.__file__).resolve().parent / "examples"
+_ASSETS = Path(__file__).resolve().parent.parent / "assets"
+
+
+def _targets_caption(facts_path: Path) -> str:
+    """The figure's provenance, read from the manifest beside it.
+
+    Falls back to the part that does not depend on the run if the
+    manifest is missing or unreadable: the figure is still true, and a
+    caption that invented its numbers would be worse than one that
+    leaves them out.
+    """
+    tail = ("Affinities are MHCflurry predictions on a real patient's "
+            "variants. The subclonal fraction is a modelling choice, and "
+            "the engine is right about how many cells carry the variant "
+            "and not about which ones. Research use only.")
+    try:
+        facts = json.loads(facts_path.read_text())
+        stages = {s["tag"]: s for s in facts["stages"]}
+        strong, weak = stages["strong"], stages["weak"]
+        cancer = facts["cancer"]
+        return (
+            f"{facts['cells']:,} cells, {cancer} of them cancer, from seed "
+            f"{facts['seed']}. {strong['peptide']} at "
+            f"{strong['ic50_nm']:.1f} nM reaches {strong['carriers']} of the "
+            f"{cancer} cancer cells; {weak['peptide']} at "
+            f"{weak['ic50_nm']:.1f} nM reaches all of them. {tail}"
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return tail
+
 
 # The exact code shown in the first example, executed below.
 WRITE_EXAMPLE = '''\
@@ -305,6 +336,44 @@ st.markdown(
 
 st.subheader("From a Cognisom simulation")
 st.code(COGNISOM_EXAMPLE, language="python")
+
+# ── What the peptide pair is for ─────────────────────────────────────
+#
+# A committed figure rather than a live render: drawing it needs the
+# real MHCflurry predictor and a couple of minutes of engine time,
+# neither of which belongs in a page load.
+# scripts/render_target_figures.py draws it from a fixed seed and
+# writes a manifest beside it recording the run, so the caption below
+# is READ from that file rather than typed here -- a number typed
+# under a committed picture goes stale the first time the picture is
+# redrawn, and nothing fails when it does.
+#
+# The figure is drawn by reading the stage back out with
+# biousd.read_cells, never from the live engine, because a picture of
+# the engine's own arrays would not show that the FILE carries what a
+# consumer needs.
+
+_TARGETS_PNG = _ASSETS / "what_a_t_cell_sees.png"
+_TARGETS_FACTS = _ASSETS / "target_figures.json"
+
+if _TARGETS_PNG.exists():
+    st.subheader("What the peptide pair is for")
+    st.markdown(
+        "A stage carrying `bio:cell:peptide` and "
+        "`bio:cell:peptideOccupancy`, drawn by reading those two "
+        "columns back out of the file. One tumour, shown twice for two "
+        "candidate targets from the same patient: a tight binder that "
+        "only part of the tumour carries, and a weak binder that all of "
+        "it carries. What a T cell specific for one peptide can see is "
+        "the two columns multiplied \u2014 `bio:cell:mhc1 \u00d7 "
+        "bio:cell:peptideOccupancy` \u2014 so a cell can go dark two "
+        "different ways: by shedding class I from its surface, or by "
+        "loading little of *that* peptide onto the class I it keeps. "
+        "One column alone cannot tell those two apart, which is why "
+        "0.5.0 adds a pair rather than a single number."
+    )
+    st.image(str(_TARGETS_PNG), use_container_width=True)
+    st.caption(_targets_caption(_TARGETS_FACTS))
 
 # ── Examples to download ─────────────────────────────────────────────
 

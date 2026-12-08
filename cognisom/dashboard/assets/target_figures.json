@@ -1,0 +1,951 @@
+{
+ "cancer": 82,
+ "cells": 2052,
+ "hla": [
+  "HLA-A*02:01",
+  "HLA-A*03:01",
+  "HLA-B*07:02",
+  "HLA-B*08:01",
+  "HLA-C*07:01",
+  "HLA-C*07:02"
+ ],
+ "hours": 2.0,
+ "hypoxia": "measured",
+ "patient": "SC_9184_T",
+ "rows": [
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 26,
+   "gene": "FBXL17",
+   "ic50_nm": 12.1,
+   "mutation": "FBXL17_D606V",
+   "peptide": "YLVSCKITV"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "VSIG10L",
+   "ic50_nm": 34.4,
+   "mutation": "VSIG10L_P243H",
+   "peptide": "GPGAHLISL"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "VSIG10L",
+   "ic50_nm": 37.2,
+   "mutation": "VSIG10L_P243H",
+   "peptide": "GLGPGAHLI"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "AR",
+   "ic50_nm": 41.1,
+   "mutation": "AR_F877L",
+   "peptide": "ARELHQLTF"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "DUOX1",
+   "ic50_nm": 45.3,
+   "mutation": "DUOX1_V1392I",
+   "peptide": "VLVGGGIGI"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ABHD17C",
+   "ic50_nm": 45.5,
+   "mutation": "ABHD17C_A64T",
+   "peptide": "APAQATTAA"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "LAMA1",
+   "ic50_nm": 46.3,
+   "mutation": "LAMA1_E2093D",
+   "peptide": "KMLEDNLSR"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "DUOX1",
+   "ic50_nm": 48.9,
+   "mutation": "DUOX1_V1392I",
+   "peptide": "GITPFASILK"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ABHD17C",
+   "ic50_nm": 51.1,
+   "mutation": "ABHD17C_A64T",
+   "peptide": "APAPAQATTA"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 51.2,
+   "mutation": "PSMC2_P427L",
+   "peptide": "SYAKFSATL"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ABHD17C",
+   "ic50_nm": 52.5,
+   "mutation": "ABHD17C_A64T",
+   "peptide": "APAPAQATT"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "HK2",
+   "ic50_nm": 55.1,
+   "mutation": "HK2_A458T",
+   "peptide": "AMVTTVAYR"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ABHD17C",
+   "ic50_nm": 57.4,
+   "mutation": "ABHD17C_A64T",
+   "peptide": "APAPAQATTAA"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "IFNA16",
+   "ic50_nm": 59.0,
+   "mutation": "IFNA16_A99V",
+   "peptide": "AVWDETLLDK"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF845",
+   "ic50_nm": 63.0,
+   "mutation": "ZNF845_V45F",
+   "peptide": "YRNLFSLDI"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ABHD17C",
+   "ic50_nm": 64.4,
+   "mutation": "ABHD17C_A64T",
+   "peptide": "APAQATTAAA"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "OC90",
+   "ic50_nm": 65.8,
+   "mutation": "OC90_H62P",
+   "peptide": "CLGPPFTWL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MOSPD2",
+   "ic50_nm": 65.8,
+   "mutation": "MOSPD2_E479G",
+   "peptide": "SRLLGSNRKL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MRPS9",
+   "ic50_nm": 71.7,
+   "mutation": "MRPS9_A339V",
+   "peptide": "GRSVQAGAIRL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SPOP",
+   "ic50_nm": 72.9,
+   "mutation": "SPOP_F133L",
+   "peptide": "YRFVQGKDWGL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "OC90",
+   "ic50_nm": 75.6,
+   "mutation": "OC90_H62P",
+   "peptide": "IFDCLGPPF"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF845",
+   "ic50_nm": 76.7,
+   "mutation": "ZNF845_V45F",
+   "peptide": "NLFSLDISSK"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "VSIG10L",
+   "ic50_nm": 77.2,
+   "mutation": "VSIG10L_P243H",
+   "peptide": "GLGPGAHLISL"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "AR",
+   "ic50_nm": 81.8,
+   "mutation": "AR_F877L",
+   "peptide": "QPIARELHQL"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "UBN2",
+   "ic50_nm": 82.9,
+   "mutation": "UBN2_V547I",
+   "peptide": "LQKLKLAI"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SPOP",
+   "ic50_nm": 83.6,
+   "mutation": "SPOP_F133L",
+   "peptide": "FVQGKDWGL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TRPV1",
+   "ic50_nm": 86.2,
+   "mutation": "TRPV1_V191F",
+   "peptide": "ARQTDSLKELF"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "DUOX1",
+   "ic50_nm": 90.0,
+   "mutation": "DUOX1_V1392I",
+   "peptide": "ITPFASILK"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF362",
+   "ic50_nm": 91.4,
+   "mutation": "ZNF362_S217L",
+   "peptide": "VPYPILAL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TRPV1",
+   "ic50_nm": 94.7,
+   "mutation": "TRPV1_V191F",
+   "peptide": "RQTDSLKELF"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "UBN2",
+   "ic50_nm": 95.2,
+   "mutation": "UBN2_V547I",
+   "peptide": "KLKLAISNV"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MYO7A",
+   "ic50_nm": 97.2,
+   "mutation": "MYO7A_P1053R",
+   "peptide": "FMGDLREPK"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 102.8,
+   "mutation": "ELANE_Q194P",
+   "peptide": "VRGRPAGVCF"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "KCNMA1",
+   "ic50_nm": 105.2,
+   "mutation": "KCNMA1_G13S",
+   "peptide": "SGGGGGGGSSL"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "AR",
+   "ic50_nm": 106.7,
+   "mutation": "AR_F877L",
+   "peptide": "IARELHQL"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 106.9,
+   "mutation": "ELANE_Q194P",
+   "peptide": "LVRGRPAGV"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF362",
+   "ic50_nm": 106.9,
+   "mutation": "ZNF362_S217L",
+   "peptide": "ILALGETAK"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TLE6",
+   "ic50_nm": 108.4,
+   "mutation": "TLE6_Y58C",
+   "peptide": "SICYSLHKI"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 111.5,
+   "mutation": "PSMC2_P75R",
+   "peptide": "APRALWDL"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 116.8,
+   "mutation": "PSMC2_P75R",
+   "peptide": "APRALWDLAA"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF362",
+   "ic50_nm": 117.4,
+   "mutation": "ZNF362_S217L",
+   "peptide": "VVPYPILAL"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 131.6,
+   "mutation": "PSMC2_P75R",
+   "peptide": "APRALWDLA"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "LAMA1",
+   "ic50_nm": 133.4,
+   "mutation": "LAMA1_E2093D",
+   "peptide": "KMLEDNLSRNL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 136.3,
+   "mutation": "PSMC2_P427L",
+   "peptide": "AKFSATLRY"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SPOP",
+   "ic50_nm": 136.9,
+   "mutation": "SPOP_F133L",
+   "peptide": "FVQGKDWGLKK"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MRPS9",
+   "ic50_nm": 141.7,
+   "mutation": "MRPS9_A339V",
+   "peptide": "GRSVQAGAI"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "HK2",
+   "ic50_nm": 146.5,
+   "mutation": "HK2_A458T",
+   "peptide": "AAMVTTVAY"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "EAF2",
+   "ic50_nm": 147.3,
+   "mutation": "EAF2_R233G",
+   "peptide": "GFRDNSGLLM"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "F13B",
+   "ic50_nm": 147.4,
+   "mutation": "F13B_T192I",
+   "peptide": "YYTAGGKKI"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF362",
+   "ic50_nm": 147.5,
+   "mutation": "ZNF362_S217L",
+   "peptide": "ALGETAKEGK"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 154.0,
+   "mutation": "ELANE_Q194P",
+   "peptide": "GRPAGVCF"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SLC25A4",
+   "ic50_nm": 155.9,
+   "mutation": "SLC25A4_F270V",
+   "peptide": "AKDEGAKAVF"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 159.1,
+   "mutation": "ELANE_Q194H",
+   "peptide": "LVRGRHAGV"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 167.5,
+   "mutation": "ELANE_Q194P",
+   "peptide": "RGRPAGVCF"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "F13B",
+   "ic50_nm": 168.7,
+   "mutation": "F13B_T192I",
+   "peptide": "KKIEEVECL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 171.3,
+   "mutation": "ELANE_Q194H",
+   "peptide": "VRGRHAGVCF"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MYO7A",
+   "ic50_nm": 181.0,
+   "mutation": "MYO7A_P1053R",
+   "peptide": "REPKYHTAM"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 186.3,
+   "mutation": "ELANE_Q194H",
+   "peptide": "GRHAGVCF"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 187.3,
+   "mutation": "PSMC2_P75R",
+   "peptide": "GLAPRALWDL"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MSC",
+   "ic50_nm": 193.5,
+   "mutation": "MSC_V34I",
+   "peptide": "KRPPLRGIER"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "AR",
+   "ic50_nm": 202.1,
+   "mutation": "AR_F877L",
+   "peptide": "QLTFDLLIK"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SLC25A4",
+   "ic50_nm": 202.9,
+   "mutation": "SLC25A4_F270V",
+   "peptide": "IAKDEGAKAVF"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 205.7,
+   "mutation": "ELANE_Q194E",
+   "peptide": "VRGREAGVCF"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 209.5,
+   "mutation": "PSMC2_P427L",
+   "peptide": "YAKFSATL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "UBN2",
+   "ic50_nm": 210.6,
+   "mutation": "UBN2_V547I",
+   "peptide": "ISNVMPEQL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "IFNA16",
+   "ic50_nm": 211.9,
+   "mutation": "IFNA16_A99V",
+   "peptide": "VWDETLLDKF"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 26,
+   "gene": "FBXL17",
+   "ic50_nm": 212.6,
+   "mutation": "FBXL17_D606V",
+   "peptide": "SCKITVYAL"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MOSPD2",
+   "ic50_nm": 218.4,
+   "mutation": "MOSPD2_E479G",
+   "peptide": "RLLGSNRKL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 218.6,
+   "mutation": "PSMC2_P427L",
+   "peptide": "SATLRYMTY"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MSC",
+   "ic50_nm": 220.7,
+   "mutation": "MSC_V34I",
+   "peptide": "LRGIERSY"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MYO7A",
+   "ic50_nm": 235.2,
+   "mutation": "MYO7A_P1053R",
+   "peptide": "LREPKYHTAM"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SRSF6",
+   "ic50_nm": 247.1,
+   "mutation": "SRSF6_E180D",
+   "peptide": "RLIDDKPRT"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "VSIG10L",
+   "ic50_nm": 248.5,
+   "mutation": "VSIG10L_P243H",
+   "peptide": "AAGGLGPGAHL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "F13B",
+   "ic50_nm": 252.5,
+   "mutation": "F13B_T192I",
+   "peptide": "KKIEEVECLTY"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "POSTN",
+   "ic50_nm": 258.0,
+   "mutation": "POSTN_R554L",
+   "peptide": "LILDKNAL"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "PSMC2",
+   "ic50_nm": 258.9,
+   "mutation": "PSMC2_P75R",
+   "peptide": "RALWDLAADK"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SPOP",
+   "ic50_nm": 275.5,
+   "mutation": "SPOP_F133L",
+   "peptide": "FVQGKDWGLK"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MSC",
+   "ic50_nm": 280.4,
+   "mutation": "MSC_V34I",
+   "peptide": "KRPPLRGI"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TBC1D5",
+   "ic50_nm": 282.4,
+   "mutation": "TBC1D5_G50E",
+   "peptide": "STLDSEETF"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MSC",
+   "ic50_nm": 285.5,
+   "mutation": "MSC_V34I",
+   "peptide": "RPPLRGIER"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 293.6,
+   "mutation": "ELANE_Q194E",
+   "peptide": "LVRGREAGV"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "POSTN",
+   "ic50_nm": 296.1,
+   "mutation": "POSTN_R554L",
+   "peptide": "ILDKNALQNI"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "IFNA16",
+   "ic50_nm": 297.7,
+   "mutation": "IFNA16_A99V",
+   "peptide": "NLFSTKDSSAV"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "LAMA1",
+   "ic50_nm": 305.0,
+   "mutation": "LAMA1_E2093D",
+   "peptide": "MLEDNLSRNL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 311.1,
+   "mutation": "ELANE_Q194E",
+   "peptide": "RGREAGVCF"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "HK2",
+   "ic50_nm": 315.1,
+   "mutation": "HK2_A458T",
+   "peptide": "MVTTVAYRL"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 26,
+   "gene": "FBXL17",
+   "ic50_nm": 325.0,
+   "mutation": "FBXL17_D606V",
+   "peptide": "TVYALIAIGR"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "LAMA1",
+   "ic50_nm": 332.3,
+   "mutation": "LAMA1_E2093D",
+   "peptide": "KPLKMLEDNL"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "SLC25A4",
+   "ic50_nm": 338.4,
+   "mutation": "SLC25A4_F270V",
+   "peptide": "AVFKGAWSNV"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TRPV1",
+   "ic50_nm": 352.1,
+   "mutation": "TRPV1_V191F",
+   "peptide": "FNASYTDSY"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "COL11A1",
+   "ic50_nm": 357.1,
+   "mutation": "COL11A1_Y1622C",
+   "peptide": "SHPDFPDGECW"
+  },
+  {
+   "allele": "HLA-A*03:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "HK2",
+   "ic50_nm": 371.8,
+   "mutation": "HK2_A458T",
+   "peptide": "AAMVTTVAYR"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "POSTN",
+   "ic50_nm": 430.4,
+   "mutation": "POSTN_R554L",
+   "peptide": "ILILDKNAL"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "EAF2",
+   "ic50_nm": 436.3,
+   "mutation": "EAF2_R233G",
+   "peptide": "GFRDNSGLL"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF845",
+   "ic50_nm": 456.7,
+   "mutation": "ZNF845_V45F",
+   "peptide": "ENYRNLFSL"
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "POSTN",
+   "ic50_nm": 458.0,
+   "mutation": "POSTN_R554L",
+   "peptide": "LILDKNALQNI"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "MOSPD2",
+   "ic50_nm": 463.5,
+   "mutation": "MOSPD2_E479G",
+   "peptide": "SRLLGSNRK"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "UBN2",
+   "ic50_nm": 470.8,
+   "mutation": "UBN2_V547I",
+   "peptide": "PLQKLKLAI"
+  },
+  {
+   "allele": "HLA-B*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ARID4B",
+   "ic50_nm": 477.9,
+   "mutation": "ARID4B_S235C",
+   "peptide": "VPRKDVHEITC"
+  },
+  {
+   "allele": "HLA-C*07:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "TYRO3",
+   "ic50_nm": 478.3,
+   "mutation": "TYRO3_R114P",
+   "peptide": "ERSDAGPYW"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ZNF845",
+   "ic50_nm": 480.3,
+   "mutation": "ZNF845_V45F",
+   "peptide": "MLENYRNLF"
+  }
+ ],
+ "seed": 20261208,
+ "stages": [
+  {
+   "allele": "HLA-A*02:01",
+   "carriers": 26,
+   "gene": "FBXL17",
+   "ic50_nm": 12.1,
+   "mutation": "FBXL17_D606V",
+   "peptide": "YLVSCKITV",
+   "tag": "strong"
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "carriers": 82,
+   "gene": "ZNF845",
+   "ic50_nm": 480.3,
+   "mutation": "ZNF845_V45F",
+   "peptide": "MLENYRNLF",
+   "tag": "weak"
+  }
+ ],
+ "subclonal": [
+  "FBXL17_D606V",
+  0.3
+ ]
+}
