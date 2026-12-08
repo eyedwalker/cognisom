@@ -87,6 +87,25 @@ HILL_COEFFICIENT = 2.56
 #: point. MEASURED. The previous estimate of 0.35 was close.
 HYPOXIC_FLOOR = 0.373
 
+#: Millimetres of mercury in one atmosphere. The curve above is in
+#: FRACTIONS OF AN ATMOSPHERE -- :data:`HYPOXIC_HALF_O2` is 0.822% O2 --
+#: because that is the unit the experiment was run in.
+MMHG_PER_ATM = 760.0
+
+#: The oxygen FIELD's units, which are not these. ``vascular_module``
+#: fixes them: "0.21 -> an arterial 100 mmHg", so one field unit is
+#: 476.19 mmHg where one atmosphere-fraction is 760 -- the two scales
+#: differ by 1.6, and a field value passed straight to
+#: :func:`hypoxic_factor` puts the measured 6.2 mmHg half-point at
+#: 3.9 mmHg instead. That silently UNDERSTATES hypoxic immune escape,
+#: and it understates it worst in the 1-10 mmHg band, which is the only
+#: band the half-point is near and the one a viable hypoxic compartment
+#: lives in. Every engine-side caller goes through
+#: :func:`surface_level_from_field` so the conversion exists once.
+FIELD_ARTERIAL = 0.21
+FIELD_ARTERIAL_MMHG = 100.0
+ATM_PER_FIELD_UNIT = (FIELD_ARTERIAL_MMHG / FIELD_ARTERIAL) / MMHG_PER_ATM
+
 #: Normoxic surface level by archetype index, 0 to 1. ESTIMATED; these are
 #: the values cell_renderer's demo data already used. Index 5 is
 #: cancer_epithelial and 6-8 are the immune archetypes.
@@ -161,6 +180,19 @@ def hypoxic_factor(oxygen: Any) -> Any:
     return HYPOXIC_FLOOR + (1.0 - HYPOXIC_FLOOR) * powered / (powered + half)
 
 
+def hypoxic_factor_from_field(oxygen: Any) -> Any:
+    """:func:`hypoxic_factor`, taking oxygen in the FIELD's units.
+
+    The simulation carries oxygen normalised so that 0.21 is an arterial
+    100 mmHg; this curve was measured in fractions of an atmosphere. The
+    two differ by 1.6 and the difference lands squarely on the
+    half-point, so the conversion is not optional and is kept here rather
+    than at each call site. See :data:`ATM_PER_FIELD_UNIT`.
+    """
+    return hypoxic_factor(
+        np.asarray(oxygen, dtype=np.float64) * ATM_PER_FIELD_UNIT)
+
+
 def baseline_for(cell_types: Any) -> Any:
     """Normoxic level per cell, from the archetype index."""
     types = np.asarray(cell_types, dtype=np.int64)
@@ -179,6 +211,14 @@ def surface_level(oxygen: Any, cell_types: Any) -> Any:
     treating with suspicion until someone sources them.
     """
     return baseline_for(cell_types) * hypoxic_factor(oxygen)
+
+
+def surface_level_from_field(oxygen: Any, cell_types: Any) -> Any:
+    """:func:`surface_level`, taking oxygen in the FIELD's units.
+
+    What an engine should call. See :func:`hypoxic_factor_from_field`.
+    """
+    return baseline_for(cell_types) * hypoxic_factor_from_field(oxygen)
 
 
 def describe() -> str:

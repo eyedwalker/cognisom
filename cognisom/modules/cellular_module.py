@@ -210,13 +210,34 @@ def ar_drive_rate_correction(sigma: float,
     cell is below the band, so under a one-sided cap any heterogeneity
     must reduce the population rate. Making the coupling two-sided
     would fix the arithmetic and contradict Balbas, which is why it is
-    not done.
+    not done. (Raising the band instead is worse, not better: letting
+    AR above eugonadal shorten the cycle means a cell at 1.5x divides
+    50% faster, and supraphysiological androgen is growth-SUPPRESSIVE
+    in prostate cancer -- it is the premise of bipolar androgen
+    therapy. Saturation at or near eugonadal is the measured shape.)
 
-    What this leaves is a real, stated calibration gap: with the spread
-    on, a 72 h untreated run reaches 0.75 of the homogeneous cancer
-    count, so the base division time needs re-deriving against the
-    measured doubling WITH heterogeneity before the spread is defaulted
-    on. That is why ar_drive_sigma defaults to 0.
+    WHAT THIS NUMBER IS NOW, 2026-12-06. For a while it named a real
+    calibration gap, and `base_division_hours` closed it by shortening
+    the base interval by E[g]. That was arithmetically right and
+    physically wrong: the shortening applied to every arm, including
+    arms no part of which was ever below the band. An AR F877L cell
+    under enzalutamide sits at 3.05x drive, so 19,997 of 20,000
+    carriers are above the band and took the shorter interval while
+    paying none of the slowdown. MEASURED: the resistant arm outgrew
+    vehicle by 33% -- 256 cells against 192 at 48 h -- and Balbas 2013
+    measured the two as equivalent.
+
+    The fix was not a better constant. Division now reads SUPPRESSION
+    (signalling with the cell's own drive divided out), the same
+    quantity the withdrawal hazard reads, so no cell is slowed for
+    having been born low and there is no population rate left to
+    correct. `base_division_hours` is gone; the spread is on by
+    default and moves no count at all.
+
+    So this stays as the measurement that ruled the alternative out.
+    E[g] < 1 for every spread is exactly why absolute-signalling keying
+    could not be rescued: there is no sigma at which it is free, and
+    any correction for it over-rewards whatever sits above the band.
 
     E[g] for g(d) = d below the band and 1 at or above it, with
     d lognormal(0, sigma). Returns 1.0 at sigma 0.
@@ -226,57 +247,6 @@ def ar_drive_rate_correction(sigma: float,
     a = math.log(band) / sigma
     return (math.exp(sigma * sigma / 2.0) * _NORMAL.cdf(a - sigma)
             + (1.0 - _NORMAL.cdf(a)))
-
-
-def base_division_hours(period_hours: float, sigma: float,
-                        band: float = AR_INTACT_ABOVE) -> float:
-    """The base interval that REALISES ``period_hours`` under spread drive.
-
-    This is the calibration `ar_drive_rate_correction` says is needed, and
-    it is a different thing from what that function warns against. Scaling
-    every interval to make a cell COUNT match is wrong, for the compounding
-    reason given there. Scaling the BASE interval so the realised,
-    observable division period still equals the measured one is right, and
-    it is what the measurement is a measurement of.
-
-    MEASURED_DIVISION_HOURS comes from a thymidine labelling index with a
-    ~10 h S phase (Meyer 1982). For a mixture of clones, the labelling
-    index is the share of cells in S at an instant::
-
-        LI = Ts * <1/T>  =  Ts * E[g] / T0
-
-    so the period that method reports back is::
-
-        Tpot = Ts / LI = T0 / E[g]
-
-    which is the HARMONIC mean of the clones' intervals, not the
-    arithmetic one. Setting ``Tpot`` to the measured period gives
-    ``T0 = period * E[g]`` -- this function. The arithmetic mean would
-    want ``period / E[1/g]``, which for sigma 0.34 is 950 h against this
-    989 h; naming the target is therefore not pedantry, it is a 4%
-    difference in the answer.
-
-    VERIFIED against the engine rather than assumed, 2026-12-02. The
-    formula treats drive as lognormal, while `ar_drive_from_id` runs
-    splitmix64 over the ids 1..N -- a finite deterministic set, not draws.
-    Over the drives the engine really assigns, E[g] comes out 0.8900 at
-    1,000 cells and 0.8895 at 100,000, against the analytic 0.890271, so
-    the idealisation holds where it is used. Below about 500 cells it
-    does not: 100 cells give 0.9118, a base interval of 1013 h rather
-    than 989 h, so a very small tumour is calibrated about 2.4% slow.
-
-    GOOD TO 90 DAYS, AND NOT BEYOND. With this correction a heterogeneous
-    population tracks a homogeneous one on the measured period to within
-    0.3% at 30 days and 2.4% at 90; by 180 days it is 9% OVER and by a
-    year 35% over, because the fast clones compound. Uncorrected, the
-    same horizons run 5%, 12%, 20% and 30% UNDER. So this moves the error
-    from large-and-one-sided to small over the horizons the engine is
-    used at, and it does not make a year-long run trustworthy.
-
-    Returns ``period_hours`` unchanged at sigma 0, so a run with the
-    spread off is bit-identical to one from before this existed.
-    """
-    return float(period_hours) * ar_drive_rate_correction(sigma, band)
 
 
 #: Division periods on the MEASURED clock, hours: thymidine labelling
@@ -319,6 +289,31 @@ MHC1_IFN_SATURATION = IFN_GAMMA_PROXY_SATURATION
 #: cited measurements are at 24-48 h; class I turns over in hours. The
 #: value is an ESTIMATE within that bracket.
 MHC1_RESPONSE_H = 6.0
+
+#: Whether local oxygen suppresses surface MHC-I.
+#:
+#: "off" is the shipped engine: a cell's MHC-I is set by its clone and by
+#: IFN-gamma, and its oxygen is read in exactly ONE place, the anoxic
+#: death test. A cell at 5 mmHg is as visible to a T cell as one at 90.
+#:
+#: "measured" applies core.antigen_presentation's curve -- Estephan et
+#: al., EMBO J 2025, HT29 at 21/2/1/0.5/<0.1% O2 by flow cytometry, Hill
+#: n = 2.56, half-point 6.2 mmHg, floor 0.373. That curve has been in the
+#: repo since 2026-10-22 with ONE caller, core/tissue_engine.py, which is
+#: a different engine from this one; nothing in the module path read it.
+#:
+#: OFF BY DEFAULT because it changes who gets killed. Recognition reads
+#: mhc1_surface, so with the measured curve a hypoxic tumour cell can
+#: drop under the immune module's recognition floor and stop being a
+#: target -- which is the mechanism, and is also a change to every kill
+#: count in the suite. It needs the viable hypoxic compartment to act on
+#: (see tests/test_the_fields_cover_the_tissue_and_its_vessels.py): in
+#: the shipped 260 um section a cell is comfortable or dead, so there is
+#: nothing in the band this curve is about and turning it on there buys
+#: a rounding error.
+MHC1_HYPOXIA_OFF = "off"
+MHC1_HYPOXIA_MEASURED = "measured"
+MHC1_HYPOXIA_MODES = (MHC1_HYPOXIA_OFF, MHC1_HYPOXIA_MEASURED)
 
 #: Relaxation time of tissue DHT toward its supply-set level, hours. Not
 #: measured: tissue levels are reported weeks after castration, which
@@ -397,6 +392,16 @@ class CellState:
     # transformed at a downregulated level returns to THAT level when the
     # signal goes, not to 1.0.
     mhc1_baseline: Optional[float] = None
+    # Fraction of this cell's MHC-I still on the surface given its LOCAL
+    # OXYGEN, from core.antigen_presentation's measured curve (Estephan
+    # 2025). Kept apart from mhc1_expression on purpose: that one is
+    # clonal and inherited -- daughters copy it, escape mechanisms set it
+    # to 0.3 or 0.0 permanently -- while this is an instantaneous
+    # property of where the cell is standing, and folding the two
+    # together would both compound it every step and make a cell that
+    # wandered out of a hypoxic region stay suppressed. 1.0 unless
+    # `mhc1_hypoxia` is on, so the default engine is unchanged.
+    mhc1_hypoxic_factor: float = 1.0
     mutations: List[str] = None
 
     # PD-L1 surface expression in [0, 1]. Two induction modes:
@@ -455,6 +460,18 @@ class CellState:
     def __post_init__(self):
         if self.mutations is None:
             self.mutations = []
+
+    @property
+    def mhc1_surface(self) -> float:
+        """MHC-I actually on the surface: clonal level x hypoxic factor.
+
+        THE ONE AN IMMUNE CELL SHOULD READ. ``mhc1_expression`` is what
+        the clone carries; this is what a T cell or NK cell would find
+        when it arrives. With ``mhc1_hypoxia`` off the factor is 1.0 and
+        the two are identical, so nothing changes until the mechanism is
+        asked for.
+        """
+        return float(self.mhc1_expression) * float(self.mhc1_hypoxic_factor)
 
 
 class CellularModule(SimulationModule):
@@ -530,33 +547,33 @@ class CellularModule(SimulationModule):
         # alone -- Page 2006 (PMID 16882745) found benign proliferation and
         # apoptosis unchanged 28 days into castration.
         self.ar_dependent_fraction = float(self.config.get('ar_dependent_fraction', 1.0 / 3.0))
-        # Spread of intrinsic AR drive between cancer cells. DEFAULT 0,
-        # which is the old behaviour exactly: every cell at 1.0, no
-        # correction, bit-identical runs. AR_DRIVE_SIGMA_SOURCED (0.34)
-        # is the measured value, and limitation 2 on ?page=methods is
-        # what asks for it. It is off by default only because turning it
-        # on moves pinned division counts across the suite and that
-        # re-measurement is a separate step -- not because the magnitude
-        # is in doubt.
-        self.ar_drive_sigma = float(self.config.get('ar_drive_sigma', 0.0))
+        # Spread of intrinsic AR drive between cancer cells, at the
+        # measured AR_DRIVE_SIGMA_SOURCED. Limitation 2 on
+        # ?page=methods is what asked for it.
+        #
+        # Turning it on costs NOTHING in division counts, and that is
+        # the point rather than a happy accident: both AR couplings
+        # read suppression, which divides intrinsic drive out, so a
+        # spread population divides exactly as a homogeneous one does.
+        # MEASURED 2026-12-06 -- ring, 48 h, seed 11, untreated /
+        # wild-type / F877L comes to 160 / 10 / 160 at sigma 0.34 and
+        # at sigma 0 alike. The previous default of 0 existed because
+        # the gate then read ABSOLUTE signalling and the spread moved
+        # pinned counts everywhere; it no longer does.
+        #
+        # So this is honestly a REPORTING feature: per-cell AR drive
+        # reaches absolute signalling, PSA and the resistance readouts,
+        # and reaches proliferation not at all. The alternative was to
+        # let it slow untreated cells, which contradicted Balbas 2013
+        # by 33% in the agonist arm -- see the division gate comment.
+        self.ar_drive_sigma = float(
+            self.config.get('ar_drive_sigma', AR_DRIVE_SIGMA_SOURCED))
         # Reported, not applied: the mean per-cell rate multiplier the
-        # spread implies. ar_drive_rate_correction explains why scaling
-        # intervals by it is wrong for a compounding population, and
-        # why the resulting calibration gap is the reason the spread
-        # is off by default.
+        # spread WOULD imply if division keyed on absolute signalling.
+        # Kept because it is the measurement that ruled that out; see
+        # ar_drive_rate_correction.
         self._ar_drive_rate_correction = ar_drive_rate_correction(
             self.ar_drive_sigma)
-        # The configured cancer period is the period to REALISE. Under
-        # spread drive the base interval that realises it is shorter,
-        # because the gate only ever slows cells -- see
-        # base_division_hours for the derivation and its 90-day limit.
-        # Identity at sigma 0, so every existing run is untouched.
-        # Normal cells are NOT corrected: the spread is applied only to
-        # cancer (see _seed/divide), and Page 2006 found benign
-        # proliferation unchanged under castration anyway.
-        self.division_time_cancer_target = self.division_time_cancer
-        self.division_time_cancer = base_division_hours(
-            self.division_time_cancer, self.ar_drive_sigma)
         self.androgen_withdrawal_death_per_hour = float(
             self.config.get('androgen_withdrawal_death_per_hour', 0.01))   # ESTIMATE, /h at full withdrawal
         self.anoxic_death_per_hour = float(
@@ -821,6 +838,14 @@ class CellularModule(SimulationModule):
                     f"clonal fraction for {_label} must be in (0, 1], got "
                     f"{_fraction}")
             self.clonal_fractions[_label] = _fraction
+        #: Whether local oxygen suppresses surface MHC-I. See
+        #: MHC1_HYPOXIA_MODES for why this is off by default.
+        self.mhc1_hypoxia = str(
+            self.config.get('mhc1_hypoxia', MHC1_HYPOXIA_OFF))
+        if self.mhc1_hypoxia not in MHC1_HYPOXIA_MODES:
+            raise ValueError(
+                f"mhc1_hypoxia must be one of {MHC1_HYPOXIA_MODES}, not "
+                f"{self.mhc1_hypoxia!r}")
         #: How many founding cancer cells have been given their mutations;
         #: decides which of them carry a subclonal label.
         self._founding_rank = 0
@@ -1254,6 +1279,7 @@ class CellularModule(SimulationModule):
             self._update_metabolism(cell, dt)
             self._update_androgen(cell, dt)
             self._update_mhc1(cell, dt)
+            self._update_mhc1_hypoxia(cell)
 
             # ECM dynamics (Upgrade 6). Cancer cells continuously
             # remodel their local stroma; anti-fibrotic therapy
@@ -1274,13 +1300,31 @@ class CellularModule(SimulationModule):
             division_time = (self.division_time_cancer if cell.cell_type == 'cancer' 
                            else self.division_time_normal)
             
-            # Androgen withdrawal slows a cancer cell's cycle in proportion
-            # to its lost AR signalling: a cell at a quarter of eugonadal
-            # signalling takes four times as long to divide. Proportional
-            # is the ESTIMATE; the direction is Westin 1995.
-            signalling = self._ar_signalling(cell_id) if cell.cell_type == 'cancer' else None
-            if signalling is not None and signalling < AR_INTACT_ABOVE:
-                division_time = division_time / max(signalling, 0.05)
+            # Androgen withdrawal slows a cancer cell's cycle in
+            # proportion to the AR signalling TREATMENT has taken from
+            # it: a cell pushed to a quarter of its own baseline takes
+            # four times as long to divide. Proportional is the
+            # ESTIMATE; the direction is Westin 1995.
+            #
+            # SUPPRESSION, not absolute signalling -- the same quantity
+            # the withdrawal hazard below reads, and for the same
+            # reason: a cell with intrinsically low AR drive is not a
+            # cell in withdrawal. MEASURED 2026-12-06, keying this on
+            # absolute signalling invented a slowdown in an UNTREATED
+            # tumour the moment drive was spread (44% of founders below
+            # the band), and that slowdown made an agonist-driven arm
+            # outgrow vehicle by 33% -- 256 cells against 192 -- which
+            # contradicts Balbas 2013, the paper the agonist factor is
+            # sourced to. Keyed here, the two arms come out at 256 and
+            # 256. See test_an_agonist_is_applied_as_activation.
+            #
+            # The price is stated rather than hidden: intrinsic AR
+            # variation is REPORTED and does not modulate proliferation
+            # at all. Limitation 2 on ?page=methods says so.
+            suppression = (self._ar_suppression(cell_id)
+                           if cell.cell_type == 'cancer' else None)
+            if suppression is not None and suppression < AR_INTACT_ABOVE:
+                division_time = division_time / max(suppression, 0.05)
             # NO population-rate correction here, and that is a
             # measured decision rather than an omission -- see
             # ar_drive_rate_correction for why a constant cannot do it.
@@ -1305,8 +1349,9 @@ class CellularModule(SimulationModule):
                 # withdrawing from anything, and keying this on
                 # absolute signalling would invent androgen-withdrawal
                 # deaths in an untreated tumour as soon as drive was
-                # spread. Identical to _ar_signalling while every cell
-                # sits at drive 1.0.
+                # spread. The division gate above reads the SAME
+                # quantity for the same reason; it did not always, and
+                # the comment there records what that cost.
                 s = self._ar_suppression(cell_id)
                 if s is not None and s < AR_INTACT_ABOVE:
                     hazard = self.androgen_withdrawal_death_per_hour * (1.0 - s)
@@ -1345,6 +1390,25 @@ class CellularModule(SimulationModule):
         cell.lactate = max(0, cell.lactate)
         cell.atp = max(0, cell.atp)
     
+    def _update_mhc1_hypoxia(self, cell: CellState):
+        """Set the cell's hypoxic MHC-I factor from its local oxygen.
+
+        Instantaneous, and that is a KNOWN SIMPLIFICATION the source
+        module states: the loss takes hours (significant by 8 h, measured
+        at 24 h), so a cell that has just entered a hypoxic region is
+        shown as already suppressed. It is left instantaneous rather than
+        relaxed because MHC1_RESPONSE_H, the one relaxation time this
+        module has, was fitted to the IFN-gamma response and reusing it
+        here would be borrowing a constant for a different pathway --
+        the same mistake that put a phenomenological decay rate into the
+        oxygen field as a volumetric one.
+        """
+        if self.mhc1_hypoxia != MHC1_HYPOXIA_MEASURED:
+            return
+        from cognisom.core import antigen_presentation
+        cell.mhc1_hypoxic_factor = float(
+            antigen_presentation.hypoxic_factor_from_field(cell.oxygen))
+
     def _update_mhc1(self, cell: CellState, dt: float):
         """Surface MHC-I follows the local IFN-gamma.
 
@@ -1487,6 +1551,11 @@ class CellularModule(SimulationModule):
         daughter.ar_drive = parent.ar_drive
         daughter.mutations = parent.mutations.copy()
         daughter.mhc1_expression = parent.mhc1_expression
+        # Not inheritance -- it is recomputed from the daughter's own
+        # oxygen on the next update -- but a daughter born into a hypoxic
+        # region and read by an immune cell before that update would
+        # otherwise appear fully visible for one step.
+        daughter.mhc1_hypoxic_factor = parent.mhc1_hypoxic_factor
         # ...and the level it returns to without IFN-gamma, or a daughter
         # born into a signal would decay to 1.0 when it faded.
         daughter.mhc1_baseline = parent.mhc1_baseline
@@ -1843,7 +1912,11 @@ class CellularModule(SimulationModule):
             for allele in cell.escape_lost_hla:
                 lost_alleles[allele] = lost_alleles.get(allele, 0) + 1
         escaped = [c for c in cancer if c.escape_traits]
-        invisible = [c for c in cancer if c.mhc1_expression < floor]
+        # mhc1_surface, so that a cell hidden by hypoxia is counted as
+        # hidden -- this statistic is the one that answers "how much of
+        # the tumour can a T cell not see", and with the measured curve
+        # on, oxygen is part of that answer.
+        invisible = [c for c in cancer if c.mhc1_surface < floor]
         dark = [c for c in escaped if not c.mhc1_displayed_peptides]
         n = len(cancer)
         return {
@@ -1853,8 +1926,17 @@ class CellularModule(SimulationModule):
             'traits': traits,
             'n_escaped': len(escaped),
             'fraction_escaped': (len(escaped) / n) if n else 0.0,
-            'mean_mhc1': (float(np.mean([c.mhc1_expression for c in cancer]))
+            'mean_mhc1': (float(np.mean([c.mhc1_surface for c in cancer]))
                           if n else 0.0),
+            # Reported separately so the two causes stay separable: a
+            # tumour hidden by B2M loss and one hidden by hypoxia need
+            # different interventions.
+            'mean_mhc1_clonal': (
+                float(np.mean([c.mhc1_expression for c in cancer]))
+                if n else 0.0),
+            'mean_mhc1_hypoxic_factor': (
+                float(np.mean([c.mhc1_hypoxic_factor for c in cancer]))
+                if n else 1.0),
             'recognition_threshold': floor,
             'n_below_recognition': len(invisible),
             'fraction_below_recognition': (len(invisible) / n) if n else 0.0,
@@ -2086,22 +2168,22 @@ class CellularModule(SimulationModule):
         invisible to cell fate, as before."""
         self.ar_module = ar_module
 
-    def _ar_signalling(self, cell_id: int):
-        """ABSOLUTE androgen signalling, intrinsic drive included.
-
-        This is what the division coupling reads: a cell with more AR
-        drive is more AR-driven, which is the graded relationship the
-        TCGA and paired-ADT tests found.
-        """
-        ar = self.ar_module
-        if ar is None:
-            return None
-        return ar.signalling_fraction(cell_id)
-
     def _ar_suppression(self, cell_id: int):
         """Treatment-induced suppression only, intrinsic drive divided
-        out. This is what the withdrawal-death hazard reads -- see the
-        comment at the call site for why the two must differ.
+        out. BOTH AR couplings read this -- the division interval and
+        the withdrawal-death hazard -- see the comment at the division
+        call site for what happened when the former read absolute
+        signalling instead.
+
+        There used to be an ``_ar_signalling`` beside this returning
+        ``ar.signalling_fraction`` unchanged, and its docstring claimed
+        the TCGA and paired-ADT tests had found the graded relationship
+        it fed. They had not: the paired-ADT test measures change
+        WITHIN a patient under treatment, which is this quantity and
+        not that one, and ``ar_proliferation_tcga`` pre-specifies in
+        writing that its positive correlation "is NOT evidence for" the
+        model. Absolute signalling is still available to callers that
+        want to REPORT it, straight off the AR module.
         """
         ar = self.ar_module
         if ar is None:
