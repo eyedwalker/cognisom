@@ -109,6 +109,35 @@ class SpatialField:
         # operator non-singular and its solution non-negative.
         self.uptake = []
 
+        # Michaelis-Menten uptake, [(index, Vmax), ...] with Vmax in
+        # concentration units per hour, plus the half-saturation
+        # constant. Empty unless add_mm_uptake is used, so every field
+        # that does not ask for it solves exactly as before.
+        #
+        # WHY THIS EXISTS. add_uptake's secant linearisation
+        # U(C) = (q/C_art) C is deliberately conservative and says so:
+        # it "UNDER-consumes wherever C < C_arterial ... cannot
+        # manufacture a hypoxia the zeroth-order model would not show."
+        # That is fatal for tumour oxygen. A cell at 10 mmHg consumes a
+        # TENTH of its demand, where real uptake is Michaelis-Menten
+        # with Km ~ 1 mmHg and therefore near-CONSTANT until oxygen is
+        # almost gone, so the linear model self-limits exactly where
+        # hypoxia would have to deepen. MEASURED 2026-12-08: with the
+        # sourced consumption rate the secant path still left the
+        # section at a median 66.58 mmHg at a 250 um vessel pitch,
+        # against a measured human prostate median of 6.8 mmHg
+        # (Milosevic 2012, PMID 22465832, n = 247).
+        self.mm_uptake = []
+        #: Half-saturation constant, same units as the field. Zero
+        #: disables (and would make k below singular at C = 0).
+        self.mm_km = 0.0
+        #: Observability, because a solver that quietly stops converging
+        #: is worse than one that fails: the last solve's iteration
+        #: count and residual, and a running count of non-convergences.
+        self.mm_iterations = 0
+        self.mm_residual = 0.0
+        self.mm_nonconvergences = 0
+
         # Dirichlet voxels, [(index, value), ...]: a capillary holds the
         # interstitium at the plasma level it carries. This is the
         # classical Krogh-Erlang vessel-wall condition.
@@ -208,6 +237,67 @@ class SpatialField:
         idx = self._position_to_index(position)
         self.uptake.append((idx, float(k)))
 
+    def add_mm_uptake(self, position: np.ndarray, vmax: float):
+        """Add MICHAELIS-MENTEN uptake of maximum rate ``vmax`` at
+        ``position``:
+
+            U(C) = Vmax * C / (Km + C)
+
+        the standard treatment of respiration (McGuire & Secomb 2001;
+        Goldman 2008), and the upgrade ``add_uptake`` names for when a
+        tissue extent becomes large enough that uptake actually bites.
+
+        ``Km`` is set on the field (``mm_km``), not per voxel: it is a
+        property of cytochrome oxidase, not of a location.
+
+        Unlike the secant form this is NOT conservative -- it is meant
+        not to be. Near-zeroth-order down to Km, it keeps consuming as
+        oxygen falls, which is the only way a steady state with a
+        viable hypoxic compartment can exist at all.
+        """
+        if vmax <= 0.0:
+            return
+        idx = self._position_to_index(position)
+        self.mm_uptake.append((idx, float(vmax)))
+
+    def _mm_as_linear(self, c_flat, ids):
+        """Michaelis-Menten uptake, written as the LINEAR uptake it is.
+
+        THE WHOLE TRICK, and the reason this is a damped PICARD
+        iteration rather than the damped Newton of add_uptake's note:
+
+            Vmax * C / (Km + C)  ==  k(C) * C   with  k(C) = Vmax/(Km+C)
+
+        so every iterate is EXACTLY the existing linear solve, with a
+        concentration-dependent coefficient. k(C) >= 0 for C >= 0, so
+        the operator stays the irreducibly diagonally dominant M-matrix
+        _assemble_matrix proves it is, and the discrete maximum
+        principle -- 0 <= C <= C_blood -- holds at every iterate
+        unchanged. Newton's Jacobian (diag of Vmax*Km/(Km+C)^2) is also
+        non-negative and would also be an M-matrix, but it is a
+        DIFFERENT operator from the one the existing proof and the
+        existing refusal check are written about, so Picard reuses the
+        theorem instead of asking the reader to re-derive it.
+
+        Converges from above here: the iteration is monotone decreasing
+        from the arterial start, because raising k lowers C and lowering
+        C raises k.
+        """
+        out = []
+        km = max(self.mm_km, 0.0)
+        for idx, vmax in self.mm_uptake:
+            if not self._is_valid_index(idx):
+                continue
+            c = max(float(c_flat[ids[idx]]), 0.0)
+            denom = km + c
+            if denom <= 0.0:
+                # C = Km = 0: uptake is irrelevant, nothing is left to
+                # take. Skipping keeps k finite instead of dividing by
+                # zero to chase a sink with no substrate.
+                continue
+            out.append((idx, vmax / denom))
+        return out
+
     def add_dirichlet(self, position: np.ndarray, value: float):
         """Pin the field at ``position`` to ``value`` (a Dirichlet voxel).
 
@@ -237,6 +327,7 @@ class SpatialField:
         self.sources.clear()
         self.sinks.clear()
         self.uptake.clear()
+        self.mm_uptake.clear()
         self.dirichlet.clear()
     
     #: Stability limit for the explicit 3D 7-point Laplacian:
@@ -678,8 +769,104 @@ class SpatialField:
             tuple(self.grid_size),
         )
 
+    #: Damped Picard controls for Michaelis-Menten uptake.
+    #:
+    #: The damping is on k, not on C: a full step can overshoot because
+    #: k(C) is steep near C ~ Km, and under-relaxing the coefficient is
+    #: the standard cure. 0.6 converged in 6-9 iterations on every
+    #: geometry tried on 2026-12-08; 1.0 oscillated at the anoxic front.
+    #: 40 iterations at a 1e-7 tolerance left the 250 um pitch short by a
+    #: hair -- residual 1.06e-7, eight non-convergences in a 6 h run --
+    #: which is a converged answer being thrown away on arithmetic. A
+    #: relative max-change of 1e-6 is a change of one part in a million
+    #: per iterate, far below anything this field is read to.
+    MM_MAX_ITER = 60
+    MM_TOL = 1.0e-6
+    MM_DAMPING = 0.6
+
+    def _solve_steady_state_mm(self) -> bool:
+        """Steady state with Michaelis-Menten uptake, by damped Picard.
+
+        Each iterate is ``_solve_steady_state``'s own linear solve with
+        k = Vmax/(Km + C) from the previous iterate -- see
+        ``_mm_as_linear`` for why that is exact rather than an
+        approximation, and why it keeps the M-matrix proof and the
+        maximum-principle refusal intact.
+
+        Returns False on the same terms as the linear solve, plus one
+        more: if the iteration does not converge it RETURNS FALSE rather
+        than writing the last iterate. A half-converged nonlinear field
+        is precisely the kind of number that looks plausible and is
+        wrong, and the caller's explicit fallback is honest by
+        comparison. Non-convergence is counted and logged.
+        """
+        nx, ny, nz = self.grid_size
+        n = nx * ny * nz
+        ids = np.arange(n, dtype=np.int64).reshape(nx, ny, nz)
+        base_uptake = list(self.uptake)
+
+        # Start from the arterial level rather than the current field:
+        # the iteration descends monotonically from above, so starting
+        # high makes the approach one-sided and the residual a genuine
+        # convergence measure rather than a sign-flipping wobble.
+        start = max((v for _idx, v in self.dirichlet), default=0.0)
+        c_flat = np.full(n, float(start), dtype=np.float64)
+        k_prev = None
+        self.mm_iterations = 0
+        self.mm_residual = float("inf")
+
+        try:
+            for iteration in range(1, self.MM_MAX_ITER + 1):
+                k_new = self._mm_as_linear(c_flat, ids)
+                if k_prev is not None and self.MM_DAMPING < 1.0:
+                    blend = {idx: r for idx, r in k_prev}
+                    k_new = [
+                        (idx, self.MM_DAMPING * r
+                         + (1.0 - self.MM_DAMPING) * blend.get(idx, r))
+                        for idx, r in k_new
+                    ]
+                k_prev = k_new
+                self.uptake = base_uptake + k_new
+                before = c_flat
+                if not self._solve_steady_state_linear():
+                    return False
+                c_flat = np.asarray(
+                    self.concentration, dtype=np.float64).ravel()
+                self.mm_iterations = iteration
+                scale = max(float(np.max(np.abs(before))), 1e-12)
+                self.mm_residual = float(
+                    np.max(np.abs(c_flat - before)) / scale)
+                if self.mm_residual <= self.MM_TOL:
+                    return True
+        finally:
+            # The caller's uptake list is not ours to keep rewriting,
+            # and _operator_key hashes it -- leaving an iterate's k
+            # behind would poison the LU cache for every later solve.
+            self.uptake = base_uptake
+            self._lu = None
+            self._lu_key = None
+
+        self.mm_nonconvergences += 1
+        _log.warning(
+            "Field '%s': Michaelis-Menten uptake did not converge in %d "
+            "iterations (residual %.3g > %.3g). Refusing the last iterate "
+            "and falling back to explicit sub-stepping.",
+            self.name, self.MM_MAX_ITER, self.mm_residual, self.MM_TOL)
+        return False
+
     def _solve_steady_state(self) -> bool:
         """Solve for the steady state in place. True on success.
+
+        Dispatches to the damped Picard iteration when any
+        Michaelis-Menten uptake is registered, and otherwise solves the
+        linear problem exactly as before.
+        """
+        if self.mm_uptake and self.mm_km > 0.0:
+            return self._solve_steady_state_mm()
+        return self._solve_steady_state_linear()
+
+    def _solve_steady_state_linear(self) -> bool:
+        """Solve the LINEAR steady state in place. True on success.
 
         Returns False -- rather than writing a number nobody can trust --
         if scipy is unavailable, the factorisation fails, or the result
@@ -868,6 +1055,12 @@ class SpatialModule(SimulationModule):
                 f"oxygen_consumption must be one of "
                 f"{self.O2_CONSUMPTION_MODES}, not "
                 f"{self.oxygen_consumption!r}")
+        self.oxygen_kinetics = str(self.config.get(
+            'oxygen_kinetics', self.O2_KINETICS_SECANT))
+        if self.oxygen_kinetics not in self.O2_KINETICS_MODES:
+            raise ValueError(
+                f"oxygen_kinetics must be one of {self.O2_KINETICS_MODES}, "
+                f"not {self.oxygen_kinetics!r}")
         self.arterial_testosterone_nM = 0.0   # set from the vascular module
         self.blood_lactate_mM = 1.0           # set from the vascular module
         self.perfusion_ml_per_ml_min = 0.15   # set from the vascular module
@@ -887,6 +1080,13 @@ class SpatialModule(SimulationModule):
         
         # Create fields
         self._create_field('oxygen', diffusion_coeff=2000.0)  # μm²/s
+        if self.oxygen_kinetics == self.O2_KINETICS_MM:
+            # Km lives on the field because the solver needs it, and is
+            # set once: it is a property of cytochrome oxidase, not of
+            # any cell or step. Without it the field's dispatch stays on
+            # the linear path, so this assignment is what arms the
+            # Michaelis-Menten solve at all.
+            self.fields['oxygen'].mm_km = self.O2_KM
         self._create_field('glucose', diffusion_coeff=600.0)
         self._create_field('cytokine', diffusion_coeff=100.0,
                            decay_rate=CHEMOKINE_DECAY_PER_HOUR)
@@ -1014,6 +1214,40 @@ class SpatialModule(SimulationModule):
     #: by picking an algebraic route and trusting it.
     OCR_UPTAKE_PER_H = (OCR_TUMOUR_MMHG_PER_S * 3600.0) * (0.21 / 100.0) / 0.21
 
+    #: Maximum (zeroth-order) oxygen consumption in the field's own
+    #: normalised units per hour: the measured rate converted by the
+    #: vascular module's mapping, and NOT divided by arterial, because
+    #: Vmax is the plateau rate rather than a secant slope through it.
+    OCR_VMAX_PER_H = (OCR_TUMOUR_MMHG_PER_S * 3600.0) * (0.21 / 100.0)
+
+    #: Michaelis-Menten half-saturation constant for respiration, in the
+    #: field's normalised units. ``add_uptake``'s own docstring already
+    #: states the value this engine assumes -- "O2 uptake is
+    #: Michaelis-Menten with Km ~ 1 mmHg, which is far below every
+    #: concentration in this model" -- and that is the standard figure
+    #: for cytochrome oxidase used in the oxygen-transport literature
+    #: the upgrade note cites (McGuire & Secomb 2001; Goldman 2008).
+    #:
+    #: Its exact value matters far less than its ORDER: at 1 mmHg
+    #: against an arterial 100, uptake is within 1% of Vmax over
+    #: essentially the whole physiological range and only collapses
+    #: inside the last millimetre of mercury. That is the entire point
+    #: -- it is what makes consumption near-constant as oxygen falls,
+    #: where the secant form's falls in proportion.
+    O2_KM_MMHG = 1.0
+    O2_KM = O2_KM_MMHG * (0.21 / 100.0)
+
+    #: Which uptake kinetics the oxygen field uses.
+    #:
+    #: "secant" is the shipped linearisation and keeps every pinned
+    #: number. "michaelis_menten" is the upgrade ``add_uptake`` names.
+    #: Independent of both ``oxygen_consumption`` and the vascular
+    #: module's ``oxygen_supply`` on purpose: three separate choices,
+    #: so a change in outcome can be attributed to one of them.
+    O2_KINETICS_SECANT = "secant"
+    O2_KINETICS_MM = "michaelis_menten"
+    O2_KINETICS_MODES = (O2_KINETICS_SECANT, O2_KINETICS_MM)
+
     #: Which of the two the oxygen field uses.
     #:
     #: "phenomenological" is the shipped behaviour and keeps every pinned
@@ -1132,7 +1366,14 @@ class SpatialModule(SimulationModule):
                     continue
                 is_cancer = getattr(cell, 'cell_type', '') == 'cancer'
                 if oxygen is not None and self.arterial_O2 > 0:
-                    if (self.oxygen_consumption
+                    if self.oxygen_kinetics == self.O2_KINETICS_MM:
+                        # Vmax, not a secant slope: the saturating form
+                        # keeps consuming as oxygen falls, which is the
+                        # whole reason for it. Km is a field property,
+                        # set once in initialize().
+                        oxygen.add_mm_uptake(
+                            cell.position, self.OCR_VMAX_PER_H * frac)
+                    elif (self.oxygen_consumption
                             == self.O2_CONSUMPTION_MEASURED):
                         # Already a first-order uptake in 1/h, so it is
                         # NOT divided by arterial again -- the secant

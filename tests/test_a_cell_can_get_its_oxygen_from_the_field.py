@@ -345,3 +345,144 @@ def test_sourcing_the_rate_makes_the_domain_diffusion_limited():
     assert phi["measured"] > 20 * phi["phenomenological"], (
         f"phi moved only {phi['measured']/phi['phenomenological']:.1f}x "
         f"(0.0328 -> 1.1017, i.e. 34x, when this was written)")
+
+
+# ── Michaelis-Menten uptake ─────────────────────────────────────────────
+#
+# The third and last barrier, named by add_uptake's own docstring: the
+# secant linearisation "UNDER-consumes wherever C < C_arterial ... cannot
+# manufacture a hypoxia the zeroth-order model would not show". The
+# upgrade it names is Michaelis-Menten under a damped Newton iteration
+# (McGuire & Secomb 2001; Goldman 2008).
+#
+# Implemented as damped PICARD rather than Newton, because
+# Vmax*C/(Km+C) == k(C)*C with k(C) = Vmax/(Km+C) EXACTLY -- so every
+# iterate is the existing linear solve, the operator stays the M-matrix
+# _assemble_matrix proves it is, and the maximum-principle refusal
+# applies unchanged. Newton's Jacobian is a different operator and would
+# need its own proof.
+
+
+def _field(vmax=10.0, km=0.0021, n=(5, 5, 5)):
+    from cognisom.modules.spatial_module import SpatialField
+
+    f = SpatialField("oxygen", n, 10.0, 2000.0)
+    f.mm_km = km
+    return f
+
+
+def test_michaelis_menten_written_as_linear_uptake_is_exact():
+    """The identity the whole solver rests on.
+
+    If k(C)*C ever stops equalling Vmax*C/(Km+C), the iteration is
+    solving a different equation than the docstring claims.
+    """
+    f = _field()
+    ids = np.arange(125, dtype=np.int64).reshape(5, 5, 5)
+    f.add_mm_uptake(np.array([25.0, 25.0, 25.0]), 10.0)
+    idx = f.mm_uptake[0][0]
+
+    for c_value in (0.21, 0.05, 0.01, 0.0021, 1e-5):
+        c_flat = np.zeros(125)
+        c_flat[ids[idx]] = c_value
+        (_i, k), = f._mm_as_linear(c_flat, ids)
+        assert np.isclose(k * c_value,
+                          10.0 * c_value / (f.mm_km + c_value)), c_value
+
+
+def test_michaelis_menten_keeps_consuming_where_the_secant_gives_up():
+    """Why the upgrade matters, in one comparison and no simulation.
+
+    At the measured human prostate median of 6.8 mmHg the secant form
+    consumes a small fraction of demand while Michaelis-Menten is still
+    near its plateau. That gap IS the missing hypoxia.
+    """
+    from cognisom.modules.spatial_module import SpatialModule as S
+
+    c_at_median = 6.8 * (0.21 / 100.0)
+    mm = S.OCR_VMAX_PER_H * c_at_median / (S.O2_KM + c_at_median)
+    secant = S.OCR_UPTAKE_PER_H * c_at_median
+
+    assert mm > 0.8 * S.OCR_VMAX_PER_H, (
+        f"MM should still be near plateau at 6.8 mmHg, got "
+        f"{mm / S.OCR_VMAX_PER_H:.2f} of Vmax")
+    assert secant < 0.2 * S.OCR_VMAX_PER_H, (
+        f"the secant form should have collapsed by 6.8 mmHg, got "
+        f"{secant / S.OCR_VMAX_PER_H:.2f} of Vmax")
+    assert mm > 4 * secant, (
+        f"MM consumes {mm / secant:.1f}x the secant rate here; if that "
+        f"ratio approaches 1 the upgrade has stopped doing anything")
+
+
+def test_the_default_kinetics_is_the_shipped_linearisation():
+    from cognisom.modules.spatial_module import SpatialModule
+
+    assert SpatialModule({}).oxygen_kinetics == (
+        SpatialModule.O2_KINETICS_SECANT)
+    with pytest.raises(ValueError):
+        SpatialModule({"oxygen_kinetics": "menten"})
+
+
+def test_a_field_with_no_mm_uptake_still_solves_linearly():
+    """The dispatch must not drag every other field onto the slow path.
+
+    Five of the six fields never register MM uptake, and a chemokine
+    has no business paying for a Picard loop.
+    """
+    f = _field(km=0.0)
+    assert not f.mm_uptake
+    f.add_uptake(np.array([25.0, 25.0, 25.0]), 1.0)
+    f.add_dirichlet(np.array([5.0, 5.0, 5.0]), 0.21)
+    assert f._solve_steady_state() is True
+    assert f.mm_iterations == 0, (
+        "a field with no MM uptake iterated anyway")
+
+
+def test_the_mm_solve_obeys_the_maximum_principle():
+    """0 <= C <= C_blood, which is what k(C) >= 0 buys.
+
+    Checked on the result rather than assumed, in the same spirit as
+    the linear path's own refusal.
+    """
+    f = _field(vmax=50.0)
+    for i in range(1, 4):
+        f.add_mm_uptake(np.array([10.0 * i, 20.0, 20.0]), 50.0)
+    f.add_dirichlet(np.array([5.0, 5.0, 5.0]), 0.21)
+
+    assert f._solve_steady_state() is True
+    c = np.asarray(f.concentration, float)
+    assert c.min() >= 0.0, c.min()
+    assert c.max() <= 0.21 + 1e-9, c.max()
+    assert f.mm_iterations > 0, "the MM path did not run"
+    assert f.mm_residual <= f.MM_TOL
+
+
+def test_the_solve_restores_the_uptake_list_it_borrowed():
+    """_operator_key hashes `uptake`, so a leftover iterate would
+    poison the LU cache for every later solve -- including for the
+    linear fields that share this class."""
+    f = _field(vmax=50.0)
+    f.add_uptake(np.array([25.0, 25.0, 25.0]), 0.5)
+    f.add_mm_uptake(np.array([25.0, 25.0, 25.0]), 50.0)
+    f.add_dirichlet(np.array([5.0, 5.0, 5.0]), 0.21)
+    before = list(f.uptake)
+
+    f._solve_steady_state()
+
+    assert f.uptake == before, (
+        f"the solve left {len(f.uptake)} uptake entries behind, expected "
+        f"{len(before)}")
+
+
+def test_a_solve_that_will_not_converge_is_refused():
+    """A half-converged nonlinear field is the kind of number that looks
+    plausible and is wrong, so it must not be written at all."""
+    f = _field(vmax=50.0)
+    for i in range(1, 4):
+        f.add_mm_uptake(np.array([10.0 * i, 20.0, 20.0]), 50.0)
+    f.add_dirichlet(np.array([5.0, 5.0, 5.0]), 0.21)
+    f.MM_MAX_ITER = 1
+    f.MM_TOL = 1e-30
+
+    assert f._solve_steady_state() is False
+    assert f.mm_nonconvergences == 1
