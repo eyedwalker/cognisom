@@ -46,7 +46,9 @@ import numpy as np
 
 from .api_schema import applied_api_schemas
 from .profiles import ClaimsInfo, read_claims
-from .vocabulary import API_SCHEMA, CELL_PRIMVARS
+from .vocabulary import (
+    API_SCHEMA, CELL_PRIMVARS, FIELD_API_SCHEMA, FIELD_ATTRS,
+    VESSEL_API_SCHEMA, VESSEL_PRIMVARS)
 
 
 @dataclass
@@ -95,6 +97,161 @@ class StageInfo:
     other_versions: List[Tuple[str, str]] = field(default_factory=list)
     #: UsdProfiles claims on the default prim, as metadata
     claims: Optional[ClaimsInfo] = None
+    #: Vasculature carriers and sampled fields (0.4.0).
+    vasculature: List["VesselTable"] = field(default_factory=list)
+    fields: List["FieldGrid"] = field(default_factory=list)
+    #: (prim path, prim type) of prims applying ``BioVesselAPI`` that are
+    #: not BasisCurves. Same reason as ``misapplied``: USD applies an
+    #: API schema to anything, so the validator is the only thing that
+    #: can refuse it.
+    vessel_misapplied: List[Tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class VesselTable:
+    """One vasculature carrier, as arrays."""
+
+    path: str
+    curves: str
+    n: int                                  # vessels, NOT vertices
+    points: Any                             # (total vertices, 3)
+    vertex_counts: List[int]
+    widths: Optional[List[float]] = None
+    widths_interpolation: str = ""
+    primvars: Dict[str, List[Any]] = field(default_factory=dict)
+    interpolation: Dict[str, str] = field(default_factory=dict)
+    interpolation_authored: Dict[str, bool] = field(default_factory=dict)
+    type_names: Dict[str, str] = field(default_factory=dict)
+    applied_schemas: List[str] = field(default_factory=list)
+    api_applied: bool = False
+
+    def __getitem__(self, name: str) -> List[Any]:
+        return self.primvars[name]
+
+
+@dataclass
+class FieldGrid:
+    """One sampled scalar field, as read.
+
+    ``values`` is kept FLAT and in the file's stated order; use
+    :meth:`as_array` to get it back as a grid, so that the index
+    convention is applied in exactly one place.
+    """
+
+    path: str
+    prim: str
+    name: str = ""
+    units: str = ""
+    grid_size: Optional[Tuple[int, int, int]] = None
+    origin: Optional[Tuple[float, float, float]] = None
+    spacing: Optional[Tuple[float, float, float]] = None
+    values: Optional[Any] = None
+    authored: Dict[str, bool] = field(default_factory=dict)
+    type_names: Dict[str, str] = field(default_factory=dict)
+    api_applied: bool = False
+
+    def as_array(self):
+        """``values`` reshaped to ``grid_size``, X FASTEST.
+
+        The vocabulary states ``index = i + nx*(j + ny*k)``, which is
+        numpy's ``order="F"`` for a ``(nx, ny, nz)`` array -- NOT its
+        default. Reshaping with the default C order silently transposes
+        the field into something that still looks like a gradient.
+        """
+        import numpy as _np
+
+        if self.values is None or self.grid_size is None:
+            return None
+        return _np.asarray(self.values, dtype="float64").reshape(
+            tuple(self.grid_size), order="F")
+
+
+def read_vasculature(prim, path: Optional[str] = None) -> Optional[VesselTable]:
+    """The vasculature carrier on ``prim``, or ``None``.
+
+    A prim is a vasculature carrier when it is a ``BasisCurves`` that
+    authors ``bio:vessel:id`` or applies ``BioVesselAPI`` -- the same
+    rule as a cell population, so a carrier that claims the schema
+    without the required primvars is still found and then reported,
+    rather than silently skipped.
+    """
+    from pxr import Usd, UsdGeom
+
+    if not prim or not prim.IsValid() or not prim.IsA(UsdGeom.BasisCurves):
+        return None
+    api = UsdGeom.PrimvarsAPI(prim)
+    authored = {pv.GetPrimvarName(): pv for pv in api.GetPrimvars()
+                if pv.HasAuthoredValue()}
+    applied = list(applied_api_schemas(prim))
+    api_applied = VESSEL_API_SCHEMA in applied
+    if "bio:vessel:id" not in authored and not api_applied:
+        return None
+
+    curves = UsdGeom.BasisCurves(prim)
+    points = np.asarray(curves.GetPointsAttr().Get() or [], dtype="float32")
+    counts = [int(c) for c in (curves.GetCurveVertexCountsAttr().Get() or [])]
+    widths = curves.GetWidthsAttr().Get()
+    table = VesselTable(
+        path=path or "", curves=str(prim.GetPath()), n=len(counts),
+        points=points, vertex_counts=counts,
+        widths=[float(w) for w in widths] if widths else None,
+        widths_interpolation=str(curves.GetWidthsInterpolation()),
+        applied_schemas=applied, api_applied=api_applied)
+    for primvar in VESSEL_PRIMVARS:
+        pv = authored.get(primvar.name)
+        if pv is None:
+            continue
+        value = pv.Get()
+        table.primvars[primvar.name] = list(value) if value is not None else []
+        table.interpolation[primvar.name] = str(pv.GetInterpolation())
+        table.interpolation_authored[primvar.name] = bool(
+            pv.GetAttr().HasAuthoredMetadata("interpolation"))
+        specs = pv.GetAttr().GetPropertyStack(Usd.TimeCode.Default())
+        table.type_names[primvar.name] = next(
+            (str(s.typeName) for s in specs if getattr(s, "typeName", None)),
+            str(pv.GetTypeName()))
+    return table
+
+
+def read_field(prim, path: Optional[str] = None) -> Optional[FieldGrid]:
+    """The sampled field on ``prim``, or ``None`` when it is not one."""
+    from pxr import Usd
+
+    if not prim or not prim.IsValid():
+        return None
+    applied = list(applied_api_schemas(prim))
+    api_applied = FIELD_API_SCHEMA in applied
+    has_name = prim.GetAttribute("bio:field:name")
+    if not (api_applied or (has_name and has_name.HasAuthoredValue())):
+        return None
+
+    grid = FieldGrid(path=path or "", prim=str(prim.GetPath()),
+                     api_applied=api_applied)
+    for attr_spec in FIELD_ATTRS:
+        attr = prim.GetAttribute(attr_spec.name)
+        present = bool(attr and attr.HasAuthoredValue())
+        grid.authored[attr_spec.name] = present
+        if not present:
+            continue
+        specs = attr.GetPropertyStack(Usd.TimeCode.Default())
+        grid.type_names[attr_spec.name] = next(
+            (str(s.typeName) for s in specs if getattr(s, "typeName", None)),
+            str(attr.GetTypeName()))
+        value = attr.Get()
+        short = attr_spec.name.rsplit(":", 1)[1]
+        if short == "name":
+            grid.name = str(value)
+        elif short == "units":
+            grid.units = str(value)
+        elif short == "gridSize":
+            grid.grid_size = tuple(int(c) for c in value)
+        elif short == "origin":
+            grid.origin = tuple(float(c) for c in value)
+        elif short == "spacing":
+            grid.spacing = tuple(float(c) for c in value)
+        elif short == "values":
+            grid.values = np.asarray(value, dtype="float32")
+    return grid
 
 
 def read_population(prim, path: Optional[str] = None) -> Optional[CellTable]:
@@ -163,6 +320,10 @@ def read_stage_info(stage, path: Optional[str] = None) -> StageInfo:
     for prim in stage.Traverse():
         for name in applied_api_schemas(prim):
             family, version = parse(name)
+            if family == VESSEL_API_SCHEMA and version == 0 and not prim.IsA(
+                    UsdGeom.BasisCurves):
+                info.vessel_misapplied.append(
+                    (str(prim.GetPath()), str(prim.GetTypeName()) or "(untyped)"))
             if family != API_SCHEMA:
                 continue
             if version != 0:
@@ -173,6 +334,12 @@ def read_stage_info(stage, path: Optional[str] = None) -> StageInfo:
         table = read_population(prim, path)
         if table is not None:
             info.populations.append(table)
+        vessels = read_vasculature(prim, path)
+        if vessels is not None:
+            info.vasculature.append(vessels)
+        grid = read_field(prim, path)
+        if grid is not None:
+            info.fields.append(grid)
     info.claims = read_claims(stage)
     return info
 

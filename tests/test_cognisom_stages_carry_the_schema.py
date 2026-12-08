@@ -113,6 +113,12 @@ class _Cell:
         self.volume = 1.0
         self.cell_id = i
         self.name = name
+        # 0.3.0 state. These fixtures stand for a COMPLETE stage, and
+        # the tests below assert an exact finding list, so without them
+        # every assertion reads two primvar.optional warnings about
+        # primvars the test is not examining.
+        self.oxygen = 0.21
+        self.mhc1_surface = 0.6
 
 
 def _cells(n=20, **kw):
@@ -253,6 +259,7 @@ class _C:
         self.position = (float(i) * 20.0, 0.0, 0.0); self.cell_type = "cancer"
         self.scale_um = 12.0; self.volume = 1.0; self.cell_id = i
         self.name = "Prostatic adenocarcinoma cell"
+        self.oxygen = 0.21; self.mhc1_surface = 0.6   # 0.3.0 state
 result = write_cells(PATH, [_C(i) for i in range(5)])
 stage = Usd.Stage.Open(PATH)
 prim = stage.GetPrimAtPath("/World/Cells")

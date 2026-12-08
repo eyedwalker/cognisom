@@ -55,7 +55,7 @@ print(table.n, table["bio:cell:ontologyTerm"])
 MINIMAL_USDA = '''\
 #usda 1.0
 (
-    customLayerData = { string "bio:version" = "0.2.0" }
+    customLayerData = { string "bio:version" = "@VERSION@" }
     defaultPrim = "Cells"
     metersPerUnit = 1e-06
     upAxis = "Y"
@@ -158,6 +158,15 @@ st.markdown(
     "joined to CZ CELLxGENE, the Human Cell Atlas and Tabula Sapiens, which "
     "annotate their cells with the same identifiers."
 )
+st.markdown(
+    f"Since **{biousd.VERSION}** a stage can also carry the cells' "
+    "*environment*: **blood vessels** as `BasisCurves` whose width is the "
+    "lumen diameter, and **sampled fields** — oxygen, glucose, lactate and "
+    "the rest — as a grid of values with an explicit unit. Both are "
+    "optional, and both state their units in the file rather than by "
+    "convention, so a reader never has to guess whether a number is mmHg "
+    "or a fraction."
+)
 st.caption(
     "It is the format Cognisom writes its simulations in: the ray-traced "
     "video on the [roadmap page](/?page=roadmap) was rendered from one."
@@ -168,13 +177,23 @@ st.divider()
 # ── The whole idea ───────────────────────────────────────────────────
 
 st.subheader("The whole idea, in one file")
+# The counts and the version are read from the vocabulary rather than
+# typed, because they moved twice (0.2 -> 0.3 added oxygen and MHC-I,
+# 0.4 added vessels and fields) and a hand-written "five more" was
+# already wrong by two when this line was last read.
+_n_required = sum(1 for p in biousd.vocabulary.CELL_PRIMVARS if p.required)
+_n_optional = len(biousd.vocabulary.CELL_PRIMVARS) - _n_required
 st.markdown(
-    "Two primvars are required — an id and a coarse type. Five more are "
-    "typed when present: ontology term, cell-cycle phase, age, viability "
-    "and relative volume. Positions and diameters are in micrometres. This "
-    "block is a conforming file as it stands."
+    f"**{_n_required}** primvars are required — an id and a coarse type. "
+    f"**{_n_optional}** more are typed when present: ontology term, "
+    "cell-cycle phase, age, viability, relative volume, oxygen tension "
+    "and MHC-I surface level. Positions and diameters are in micrometres. "
+    "This block is a conforming file as it stands — the optional columns "
+    "it leaves out are reported as warnings, not errors."
 )
-st.code(MINIMAL_USDA, language="text")
+st.code(
+    MINIMAL_USDA.replace("@VERSION@", biousd.VERSION), language="text"
+)
 
 # ── Install ──────────────────────────────────────────────────────────
 
@@ -213,10 +232,17 @@ st.code(PLAIN_USD_EXAMPLE, language="python")
 # ── Validate ─────────────────────────────────────────────────────────
 
 st.subheader("Check a file")
+# The verdict line is the one this server just produced for the example
+# above, not a transcript typed into the page. It used to be hardcoded
+# as "0 error(s), 0 warning(s)", which went stale the moment the
+# vocabulary gained two optional primvars the example does not write --
+# a public page asserting a validator result nobody ran.
+_headline = verdict.splitlines()[0] if verdict else (
+    "(the example above did not run on this server, so there is no "
+    "real verdict to show here)"
+)
 st.code(
-    "$ biousd-validate scene.usdc\n"
-    f"scene.usdc: CONFORMS to Bio-USD {biousd.VERSION} -- 1 population(s), "
-    "2 cells, 0 error(s), 0 warning(s)\n\n"
+    f"$ biousd-validate scene.usdc\n{_headline}\n\n"
     "$ biousd-check scene.usdc      # OpenUSD's validation framework, then Bio-USD\n",
     language="bash",
 )

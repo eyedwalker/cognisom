@@ -82,6 +82,20 @@ class BioCell "BioCell" (
         doc = "Relative cell volume (1.0 = normal size)"
         customData = { float min = 0.0 }
     )
+    float bio:cell:oxygen = 100.0 (
+        doc = """Partial pressure of oxygen at the cell, in mmHg
+        (Bio-USD 0.3.0). The PRIMVAR of this name is optional and is
+        left unauthored when unmodelled; this prim-type fallback exists
+        only so a hand-authored BioCell has a sane arterial value."""
+        customData = { float min = 0.0 }
+    )
+    float bio:cell:mhc1 = 1.0 (
+        doc = """Surface MHC class I relative to this cell type's
+        unperturbed level (Bio-USD 0.3.0). The surface level, not the
+        transcript: the two move in opposite directions under
+        hypoxia."""
+        customData = { float min = 0.0 }
+    )
     float bio:cell:divisionTime = 24.0 (
         doc = """Hours between cell divisions. Not part of the Bio-USD
         0.1 primvar vocabulary (standard/SPEC.md); kept on the prim

@@ -51,14 +51,19 @@ in subprocesses:
 from __future__ import annotations
 
 import sys
+
+import numpy as np
 from dataclasses import dataclass, field
 from typing import List, Sequence
 
 from .profiles import ClaimsInfo, claims_issues
-from .read import CellTable, StageInfo, read_stage
+from .read import CellTable, FieldGrid, StageInfo, VesselTable, read_stage
 from .vocabulary import (
-    API_SCHEMA, CARRIER_PRIM_TYPE, CELL_PRIMVARS, METERS_PER_UNIT, PRIMVARS_BY_NAME,
-    REQUIRED_PRIMVARS, VALIDATOR_CODES, VERSION, is_curie)
+    API_SCHEMA, CARRIER_PRIM_TYPE, CELL_PRIMVARS, FIELD_ATTRS,
+    VESSEL_API_SCHEMA, VESSEL_CARRIER_PRIM_TYPE,
+    FIELD_ATTRS_BY_NAME, FIELD_UNITS, METERS_PER_UNIT, PRIMVARS_BY_NAME,
+    REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS,
+    VALIDATOR_CODES, VERSION, VESSEL_PRIMVARS_BY_NAME, is_curie)
 
 
 @dataclass
@@ -79,6 +84,10 @@ class Report:
     issues: List[Issue] = field(default_factory=list)
     populations: int = 0
     cells: int = 0
+    #: 0.4.0 carriers: vessels across every vasculature carrier, and the
+    #: number of sampled fields.
+    vessels: int = 0
+    fields: int = 0
 
     @property
     def errors(self) -> List[Issue]:
@@ -107,11 +116,16 @@ class Report:
                 f"Bio-USD {VERSION} -- {self.populations} population(s), "
                 f"{self.cells:,} cells, {len(self.errors)} error(s), "
                 f"{len(self.issues) - len(self.errors)} warning(s)")
+        # Said only when present, so every pre-0.4.0 line is unchanged.
+        if self.vessels or self.fields:
+            head += (f" [{self.vessels:,} vessel(s), "
+                     f"{self.fields} field(s)]")
         return "\n".join([head] + [f"  {i}" for i in self.issues])
 
 
 _EXPECTED_TYPE = {"int[]": "int[]", "token[]": "token[]",
-                  "float[]": "float[]", "bool[]": "bool[]"}
+                  "float[]": "float[]", "bool[]": "bool[]",
+                  "token": "token", "int3": "int3", "float3": "float3"}
 
 
 def _error(code: str, message: str, site: str = "") -> Issue:
@@ -154,6 +168,11 @@ def check_schema(info: StageInfo) -> List[Issue]:
         out.append(_error("schema.misapplied",
                           f"{path}: {API_SCHEMA} is applied to a {type_name}; it may only "
                           f"be applied to a {CARRIER_PRIM_TYPE}", site=path))
+    for path, type_name in info.vessel_misapplied:
+        out.append(_error("vessel.type",
+                          f"{path}: {VESSEL_API_SCHEMA} is applied to a "
+                          f"{type_name}; it may only be applied to a "
+                          f"{VESSEL_CARRIER_PRIM_TYPE}", site=path))
     for path, name in info.other_versions:
         out.append(_warning("schema.version",
                             f"{path}: {name} is applied; this validator knows "
@@ -252,6 +271,128 @@ def check_population(table: CellTable) -> List[Issue]:
     return out
 
 
+def check_vasculature(table: VesselTable) -> List[Issue]:
+    """Everything about one vasculature carrier.
+
+    The topology check comes first and is not cosmetic: when
+    ``curveVertexCounts`` disagrees with ``points``, a renderer reads
+    past the end of the point array or stops short, and the picture is
+    wrong rather than absent.
+    """
+    out: List[Issue] = []
+    where = table.curves
+    for name in REQUIRED_VESSEL_PRIMVARS:
+        if name not in table.primvars:
+            out.append(_error("vessel.primvar",
+                              f"{where}: required primvar {name} is absent", where))
+
+    total = sum(table.vertex_counts)
+    if total != len(table.points):
+        out.append(_error("vessel.counts",
+                          f"{where}: curveVertexCounts sums to {total} but there "
+                          f"are {len(table.points)} points", where))
+    if any(c < 2 for c in table.vertex_counts):
+        out.append(_error("vessel.counts",
+                          f"{where}: a vessel has fewer than two vertices, so it "
+                          "has no centreline", where))
+
+    if table.widths is None:
+        out.append(_warning("vessel.widths",
+                            f"{where}: no widths, so a renderer picks its own "
+                            "vessel diameter", where))
+    elif any(w <= 0.0 for w in table.widths):
+        out.append(_error("vessel.widths",
+                          f"{where}: a vessel has a non-positive lumen diameter",
+                          where))
+
+    for name, values in table.primvars.items():
+        spec = VESSEL_PRIMVARS_BY_NAME[name]
+        authored = table.type_names.get(name, "")
+        if authored != _EXPECTED_TYPE[spec.usd_type]:
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} is {authored or 'untyped'}, must "
+                              f"be {spec.usd_type}", where))
+        # uniform, not varying: one value per VESSEL. A reader without
+        # the plugin sees `constant` when it is unauthored, and a
+        # renderer then paints every vessel with the first one's values.
+        if table.interpolation.get(name) != spec.interpolation:
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} is "
+                              f"{table.interpolation.get(name) or 'unauthored'}, "
+                              f"must be {spec.interpolation}", where))
+        elif not table.interpolation_authored.get(name, True):
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} does not author its "
+                              f"interpolation; the schema fallback is not the file",
+                              where))
+        if len(values) != table.n:
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} has {len(values)} values for "
+                              f"{table.n} vessel(s)", where))
+        if spec.tokens and any(str(v) not in spec.tokens for v in values):
+            bad = next(str(v) for v in values if str(v) not in spec.tokens)
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} value {bad!r} is outside "
+                              f"{spec.tokens}", where))
+        if spec.minimum is not None and any(
+                float(v) < spec.minimum for v in values):
+            out.append(_error("vessel.primvar",
+                              f"{where}: {name} has a value below "
+                              f"{spec.minimum:g}", where))
+
+    ids = table.primvars.get("bio:vessel:id", [])
+    if len(set(int(i) for i in ids)) != len(ids):
+        out.append(_error("vessel.id", f"{where}: bio:vessel:id is not unique",
+                          where))
+    return out
+
+
+def check_field(grid: FieldGrid) -> List[Issue]:
+    """Everything about one sampled field.
+
+    The length check is the one that matters most: a ``values`` array
+    that does not match ``gridSize`` cannot be reshaped, and a reader
+    that reshapes anyway gets a field rather than an error.
+    """
+    out: List[Issue] = []
+    where = grid.prim
+    for name in REQUIRED_FIELD_ATTRS:
+        if not grid.authored.get(name):
+            out.append(_error("field.attr",
+                              f"{where}: required attribute {name} is absent",
+                              where))
+    for spec in FIELD_ATTRS:
+        if not grid.authored.get(spec.name):
+            continue
+        authored = grid.type_names.get(spec.name, "")
+        if authored != _EXPECTED_TYPE[spec.usd_type]:
+            out.append(_error("field.attr",
+                              f"{where}: {spec.name} is {authored or 'untyped'}, "
+                              f"must be {spec.usd_type}", where))
+
+    if grid.units and grid.units not in FIELD_UNITS:
+        out.append(_error("field.units",
+                          f"{where}: bio:field:units is {grid.units!r}, outside "
+                          f"{FIELD_UNITS}", where))
+    if grid.grid_size is not None:
+        if any(n <= 0 for n in grid.grid_size):
+            out.append(_error("field.gridSize",
+                              f"{where}: gridSize {grid.grid_size} has a "
+                              "non-positive component", where))
+        elif grid.values is not None:
+            wanted = int(np.prod(grid.grid_size))
+            if len(grid.values) != wanted:
+                out.append(_error("field.length",
+                                  f"{where}: {len(grid.values)} values for a "
+                                  f"{grid.grid_size} grid, which needs {wanted}",
+                                  where))
+    if grid.spacing is not None and any(v <= 0.0 for v in grid.spacing):
+        out.append(_error("field.spacing",
+                          f"{where}: spacing {grid.spacing} has a non-positive "
+                          "component; a voxel has a size", where))
+    return out
+
+
 def check_profile(info: StageInfo) -> List[Issue]:
     """UsdProfiles claims, for consistency with the stage. Warnings only."""
     claims = info.claims or ClaimsInfo()
@@ -261,7 +402,9 @@ def check_profile(info: StageInfo) -> List[Issue]:
     return [_warning(code, message, site)
             for code, message in claims_issues(
                 claims, version=info.layer_data.get("bio:version"),
-                populations=len(info.populations), ontology_asserted=asserted)]
+                populations=len(info.populations), ontology_asserted=asserted,
+                vessels=sum(v.n for v in info.vasculature),
+                fields=len(info.fields))]
 
 
 def is_biousd_stage(info: StageInfo) -> bool:
@@ -282,15 +425,26 @@ def validate_stage(info: StageInfo) -> Report:
     report = Report(path=info.path)
     report.issues += check_stage(info)
     report.issues += check_schema(info)
-    if not info.populations:
+    # A stage with no cells is only an error when it carries nothing
+    # else either. An angiography is vessels without cells and a
+    # diffusion solve is a field without cells; refusing those would
+    # make the 0.4.0 carriers unusable on their own.
+    if not (info.populations or info.vasculature or info.fields):
         report.error("carrier.none",
-                     f"no PointInstancer authors bio:cell:id or applies {API_SCHEMA}; "
-                     "nothing here is a cell population")
+                     f"no PointInstancer authors bio:cell:id or applies {API_SCHEMA}, "
+                     "and there is no vasculature or field either; nothing here is "
+                     "a cell population")
         return report
     for table in info.populations:
         report.populations += 1
         report.cells += table.n
         report.issues += check_population(table)
+    for vessels in info.vasculature:
+        report.vessels += vessels.n
+        report.issues += check_vasculature(vessels)
+    for grid in info.fields:
+        report.fields += 1
+        report.issues += check_field(grid)
     report.issues += check_profile(info)
     return report
 

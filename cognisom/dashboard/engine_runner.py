@@ -324,8 +324,24 @@ def slab_variant(scenario: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def section_variant(scenario: Dict[str, Any]) -> Dict[str, Any]:
+def section_variant(
+    scenario: Dict[str, Any],
+    section: Optional[Dict[str, Any]] = None,
+    population: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Re-express a preset on the measured tissue SECTION layout.
+
+    ``section`` is an extra geometry override, merged on top of whatever
+    the preset carries, and it exists so that a CALLER'S geometry is
+    visible here rather than only after the fact. The spatial grid is
+    computed in this function from the realised layout, so a window or
+    spacing that arrives later -- as an ``overrides`` entry on
+    :class:`EngineRunner`, applied after the variant is built -- would
+    resize the tissue and leave the fields covering the OLD box, putting
+    the outermost cells outside the grid. For the Krogh supply route
+    that is silent; the box simply ends. Threading the override through
+    here keeps the one invariant this function exists to hold: the
+    fields cover the tissue.
 
     Built on :func:`slab_variant` rather than beside it. Every
     rescaling the slab variant performs -- the tumour anchor, the
@@ -363,6 +379,8 @@ def section_variant(scenario: Dict[str, Any]) -> Dict[str, Any]:
     out = slab_variant(scenario)
 
     cellular = out.setdefault("cellular", {})
+    if population:
+        cellular.update(population)
     cellular["seeding"] = "section"
     out.setdefault("immune", {})["seeding"] = "section"
     out.setdefault("vascular", {})["layout"] = "section"
@@ -372,6 +390,8 @@ def section_variant(scenario: Dict[str, Any]) -> Dict[str, Any]:
         carried = out.get(module, {}).pop("slab", None)
         if carried:
             overrides = dict(carried)
+    if section:
+        overrides.update(section)
     if overrides:
         for module in ("cellular", "vascular", "immune"):
             out[module]["section"] = dict(overrides)
@@ -648,7 +668,27 @@ class EngineRunner:
         if tissue == "slab":
             scenario_cfg = slab_variant(scenario_cfg)
         elif tissue == "section":
-            scenario_cfg = section_variant(scenario_cfg)
+            # Geometry the caller is about to override has to be known
+            # BEFORE the grid is sized from it -- see section_variant.
+            # Only the geometry sub-dict is pulled forward; everything
+            # else in `overrides` still applies in its usual place.
+            carried: Dict[str, Any] = {}
+            for _mod in ("cellular", "vascular", "immune"):
+                _got = (overrides or {}).get(_mod, {}).get("section")
+                if _got:
+                    carried.update(_got)
+            # The POPULATION sizes the grid too, and for the same
+            # reason: a section's depth is derived from how many cells
+            # it has to hold at the measured density. An override that
+            # asks for three times the cells needs three times the
+            # layers, and a grid still cut for the preset's population
+            # would stop above them.
+            _pop = {k: v for k, v in (overrides or {}).get(
+                        "cellular", {}).items()
+                    if k in ("n_normal_cells", "n_cancer_cells")}
+            scenario_cfg = section_variant(scenario_cfg,
+                                           section=carried or None,
+                                           population=_pop or None)
         self.module_configs = {
             "cellular": dict(scenario_cfg.get("cellular", {})),
             "immune": dict(scenario_cfg.get("immune", {})),

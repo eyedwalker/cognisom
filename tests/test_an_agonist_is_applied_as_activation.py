@@ -38,8 +38,10 @@ looks like an oversight and is the measured biology; the test below
 exists so nobody symmetrises it.
 
 The reporter and the growth rate are different quantities. PSA triples
-while the tumour grows exactly as the untreated arm does, and that
-separation is the finding.
+while the tumour grows like the untreated arm, and that separation is
+the finding. "Like", not "identically to": every growth number in
+Balbas is a bulk population readout -- wells, ATP luminescence, caliper
+volumes -- and the paper's own word is "roughly".
 """
 
 from __future__ import annotations
@@ -286,12 +288,27 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
         "molecular": False, "epigenetic": False, "circadian": False,
         "morphogen": False, "cell_mechanics": False}
 
-#: 48 h, ring, seed 11, immune off, measured 2026-11-09. Re-measure, do
-#: not re-pin: these are the numbers the claims above are made of.
+#: 48 h, ring, seed 11, immune off. Re-measure, do not re-pin: these are
+#: the numbers the claims above are made of.
+#:
+#: RE-MEASURED 2026-12-06, when the AR drive spread came on by default.
+#: Only `signalling` moved, and only because it is a MEAN of a quantity
+#: that is now spread. Each arm's mean rises by the SAMPLE mean of the
+#: drive multiplier over that arm's own cells, which is not the same
+#: number in each: 0.9995 -> 1.0586 and 3.0485 -> 3.2287 are both a
+#: factor of 1.0591, because those two arms hold 160 cells and the same
+#: id set, while 0.1000 -> 0.1008 is a factor of only 1.0080, because
+#: the wild-type arm is down to 10 cells and ten draws come nowhere
+#: near the asymptotic exp(sigma^2/2) = 1.0595. Do not "correct" the
+#: wild-type figure to 0.1060 on the strength of that asymptote.
+#:
+#: `psa` and `cancer` are unmoved to every digit pinned here, which is
+#: the result worth noticing: the spread reaches the reported mean and
+#: reaches neither the clinical readout nor the division count.
 SHIPPED_48H = {
-    "untreated":  {"signalling": 0.9995, "psa": 0.9996, "cancer": 160},
-    "wild_type":  {"signalling": 0.1000, "psa": 0.1001, "cancer": 10},
-    "f877l":      {"signalling": 3.0485, "psa": 3.0487, "cancer": 160},
+    "untreated":  {"signalling": 1.0586, "psa": 0.9996, "cancer": 160},
+    "wild_type":  {"signalling": 0.1008, "psa": 0.1001, "cancer": 10},
+    "f877l":      {"signalling": 3.2287, "psa": 3.0487, "cancer": 160},
 }
 
 
@@ -324,6 +341,10 @@ def _arms(hours=48.0, extra=None):
     )
 
 
+def _cancer(runner):
+    return runner.engine.modules["cellular"].get_state()["n_cancer"]
+
+
 def _signalling(runner):
     ar = runner.engine.modules["ar_signaling"]
     return float(np.mean([ar.signalling_fraction(c) for c in ar.ids]))
@@ -346,42 +367,80 @@ def test_the_same_drug_suppresses_one_receptor_and_drives_the_other(
     assert s_w == pytest.approx(SHIPPED_48H["wild_type"]["signalling"],
                                 rel=0.02)
     assert s_f == pytest.approx(SHIPPED_48H["f877l"]["signalling"], rel=0.02)
-    # The agonist arm is the only one the old 1.0 ceiling would have hidden.
-    assert s_f > 1.0 and s_u <= 1.0
+
+    # The agonist arm is the only one the old 1.0 ceiling would have
+    # hidden, and it is still the only one above eugonadal. Stated on
+    # the MEDIAN for the untreated arm, not the mean: drive is a
+    # lognormal with median 1, whose MEAN is exp(sigma^2/2) = 1.0595,
+    # so `s_u <= 1.0` used to hold and now cannot. The arm still sits
+    # at eugonadal -- half its cells above, half below -- and asserting
+    # that on a mean was reading a skewed distribution as a symmetric
+    # one.
+    assert s_f > 1.0
+    med_u = float(np.median([
+        ar_sig for ar_sig in
+        (untreated.engine.modules["ar_signaling"].signalling_fraction(c)
+         for c in untreated.engine.modules["ar_signaling"].ids)
+        if ar_sig is not None]))
+    assert med_u == pytest.approx(1.0, abs=0.02), med_u
+    assert s_u > med_u, (
+        "the mean must sit above the median for a lognormal spread; if "
+        "it does not, the drive multiplier is no longer lognormal")
 
 
 @pytest.mark.slow
 @pytest.mark.timeout(600)
-def test_the_arm_mean_is_a_fair_summary_of_every_cell_in_it(three_arms):
-    """``_signalling`` averages an arm, and the assertions in this file
-    read that mean as though it described each cell -- most sharply
-    ``_signalling(f877l) >= AR_INTACT_ABOVE``, which is the stated
-    reason an exact equality in cancer counts is "the gate's doing".
-    That reading is sound only while an arm is uniform.
+def test_the_arm_mean_no_longer_stands_for_a_cell_but_suppression_does(
+        three_arms):
+    """It was the other way round until 2026-12-06, and the flip is the
+    whole point of this test.
 
-    MEASURED, 2026-11-17: it is, to about one part in ten thousand. All
-    of the engine's AR variation is BETWEEN arms (0.10 blocked, 1.00
-    untreated, 3.05 agonist-driven) and essentially none is between
-    cells -- which is limitation 2 on ``?page=methods``. If the engine
-    ever gains real cell-to-cell variation in AR drive, an arm mean
-    will start hiding cells on the far side of the dead band and these
-    assertions will quietly mean something weaker than they say. This
-    is the test that should fail first when that happens.
+    This used to assert that an arm mean WAS a fair summary of every
+    cell in it, measured true to one part in ten thousand, with a note
+    that it "should fail first" if the engine ever gained real
+    cell-to-cell AR variation. It gained it, and this failed first,
+    exactly as written. Absolute signalling now spans about 1.24 across
+    an untreated arm.
+
+    So the guard inverts rather than relaxes. What makes the
+    assertions in this file sound is no longer that arms are uniform in
+    absolute signalling -- they are not -- but that both AR couplings
+    read SUPPRESSION, which IS uniform within an arm because it is
+    what treatment did and treatment is an arm-level fact. The mean of
+    the quantity nothing reads is allowed to spread; the quantity the
+    gate reads must not.
     """
     for name, runner in zip(("untreated", "wild_type", "f877l"), three_arms):
         ar = runner.engine.modules["ar_signaling"]
+        cel = runner.engine.modules["cellular"]
         sig = np.asarray([ar.signalling_fraction(c) for c in ar.ids],
                          dtype=float)
-        assert sig.size, f"{name}: no mapped cells, nothing measured"
-        spread = float(sig.max() - sig.min())
-        tolerance = 0.01 * max(1.0, float(np.mean(sig)))
-        assert spread <= tolerance, (
-            f"{name}: AR signalling now spans {spread:.3e} across cells, "
-            f"over the {tolerance:.3e} that lets an arm mean stand in "
-            "for a cell. Re-read every assertion here that treats "
-            "_signalling() as per-cell, and update limitation 2 on "
-            "?page=methods -- real cell-to-cell variation is what that "
-            "limitation asks for, so this failing may be good news.")
+        sup = np.asarray([v for v in (cel._ar_suppression(c) for c in ar.ids)
+                          if v is not None], dtype=float)
+        assert sig.size and sup.size, f"{name}: nothing measured"
+
+        # REPORTED signalling spreads, and that is the sourced feature
+        assert float(sig.max() - sig.min()) > 0.05 * float(np.mean(sig)), (
+            f"{name}: absolute signalling is uniform again, so the AR "
+            "drive spread has been turned off -- see "
+            "test_cells_can_differ_in_their_ar_drive")
+
+        # what the GATE reads does not, to the AR solver's noise floor.
+        # RELATIVE: the floor is ~1.05e-3 of the arm's own level in all
+        # three arms, and those levels span 0.10 to 3.05, so an
+        # absolute bound would be 30x tighter on one arm than another.
+        rel = float(sup.max() - sup.min()) / float(np.mean(sup))
+        assert rel < 3e-3, (
+            f"{name}: suppression spans {rel:.3e} of its mean across "
+            "cells. It is an arm-level quantity, so an arm mean may "
+            "stand in for a cell -- if this fails, every assertion in "
+            "this file that reads a mean as per-cell has weakened, and "
+            "the agonist arm will be outgrowing vehicle")
+
+        # and every cell of these two arms is above the band, which is
+        # the per-cell form of the claim the counts rest on
+        if name in ("untreated", "f877l"):
+            assert sup.min() >= AR_INTACT_ABOVE, (name, float(sup.min()))
 
 
 @pytest.mark.slow
@@ -409,6 +468,9 @@ def test_growth_is_rescued_to_the_untreated_arm_and_does_not_exceed_it(
         three_arms):
     """Balbas: "roughly equivalent to either vehicle treatment arm".
 
+    ROUGHLY is the paper's word and it is load-bearing; the companion
+    test below holds the part that is exact, and says why.
+
     DO NOT make the AR/division coupling symmetric. It is one-sided on
     purpose: ``cellular_module`` scales the division time only when
     signalling falls below AR_INTACT_ABOVE, so 3.05 leaves the cycle
@@ -418,26 +480,87 @@ def test_growth_is_rescued_to_the_untreated_arm_and_does_not_exceed_it(
     not. They are different quantities.
     """
     untreated, wild_type, f877l = three_arms
+    n_u, n_w, n_f = (_cancer(r) for r in three_arms)
 
-    def cancer(runner):
-        return runner.engine.modules["cellular"].get_state()["n_cancer"]
-
-    n_u, n_w, n_f = (cancer(r) for r in three_arms)
     # the drug works on the wild-type receptor
     assert n_w < n_u / 4, (n_w, n_u)
     assert n_w <= SHIPPED_48H["wild_type"]["cancer"]
-    # and is wholly undone on this one -- equal, not merely close. Both
-    # arms are above the AR_INTACT_ABOVE dead band, so neither takes the
-    # slowdown branch and neither draws from the shared RNG stream; the
-    # equality is the gate's doing, not a coincidence.
+
+    # and its effect is ABOLISHED on this one. The rescue fraction is
+    # the quantity Figure 2D/F shows: on drug, the mutant arm tracks
+    # vehicle while the wild-type arm stays flat. Measured 1.000 at
+    # sigma 0 -- re-measure, do not re-pin.
+    rescue = (n_f - n_w) / (n_u - n_w)
+    assert rescue >= 0.95, (
+        f"rescue {rescue:.3f} (n_u={n_u} n_w={n_w} n_f={n_f}): Balbas's "
+        "F876L arm on enzalutamide tracks vehicle, not the suppressed arm")
+
+    # NOT acceleration, and this is the bound that carries the claim.
+    # The 10% is an ESTIMATE -- Balbas reports no error bar for Figure
+    # 2F -- standing for "roughly equivalent" read off a weekly caliper.
+    # It is deliberately far tighter than the thing it guards against:
+    # symmetrising the gate would put this arm at 3.05x vehicle, not a
+    # few percent over. A failure in the 1.1-1.4 band means something
+    # subtler, and the likeliest cause is a population-rate correction
+    # applied to an arm that was never slowed -- see
+    # ar_drive_rate_correction.
+    assert n_f <= 1.10 * n_u, (
+        f"n_f={n_f} vs vehicle n_u={n_u} ({n_f / n_u:.3f}x): Balbas 2013 "
+        "measured growth equivalent to vehicle, not faster")
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(600)
+def test_the_two_arms_coincide_exactly_and_the_spread_does_not_move_it(
+        three_arms):
+    """The exact equality is a property of the CODE, so it is asserted
+    as one -- separately from the paper's claim above.
+
+    Balbas's words are "roughly equivalent", and everything behind them
+    is a bulk population readout: Figure 2D/E is "the viable cell
+    fraction ... at the indicated time points" over n = 3 wells, the
+    CWR22Pc supplements are CellTiter-Glo ATP luminescence, and Figure
+    2F is caliper volume (l x w x d) read weekly on 11-16 tumours per
+    group. The paper contains no single-cell division measurement and
+    no proliferation-assay method section at all, so it cannot speak to
+    two cell counts landing on the same integer. The test above asserts
+    what the paper can support; this one asserts why the engine does
+    better than that.
+
+    It holds because both AR couplings read SUPPRESSION, which divides
+    each cell's own drive out. Every cell in both arms is therefore at
+    or above ``AR_INTACT_ABOVE`` -- 1.0 untreated, 3.05 on the agonist
+    -- so neither arm takes the slowdown branch, neither draws from the
+    shared RNG stream, and the counts coincide.
+
+    AND IT NO LONGER DEPENDS ON ``ar_drive_sigma``, which is the point
+    of the rekeying. This assertion was briefly conditioned on sigma 0,
+    because while division read absolute signalling the spread put 44%
+    of untreated founders below the band and the agonist arm outgrew
+    vehicle by 33%. Unconditional again, and a failure here under a
+    non-zero sigma means a coupling has gone back to absolute
+    signalling.
+    """
+    untreated, wild_type, f877l = three_arms
+    n_u, n_w, n_f = (_cancer(r) for r in three_arms)
+    cellular = untreated.engine.modules["cellular"]
+
+    # the spread really is on -- otherwise this proves nothing
+    assert cellular.ar_drive_sigma > 0.0, cellular.ar_drive_sigma
+
+    # the MEAN is above the band in both arms, but a mean above it is
+    # not every cell above it, so check the quantity the gate reads
     assert _signalling(untreated) >= AR_INTACT_ABOVE
     assert _signalling(f877l) >= AR_INTACT_ABOVE
+    for runner in (untreated, f877l):
+        mod = runner.engine.modules["cellular"]
+        ar = runner.engine.modules["ar_signaling"]
+        worst = min((mod._ar_suppression(i) for i in ar.ids
+                     if mod._ar_suppression(i) is not None), default=None)
+        assert worst is not None and worst >= AR_INTACT_ABOVE, worst
+
     assert n_f == n_u, (n_f, n_u)
     assert n_f == SHIPPED_48H["f877l"]["cancer"]
-    # NOT acceleration
-    assert n_f <= n_u, (
-        "Balbas 2013 measured growth equivalent to vehicle, not faster; "
-        "if this fails someone symmetrised the AR/division coupling")
 
 
 @pytest.mark.slow

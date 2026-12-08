@@ -68,6 +68,7 @@ docstring), and a consumer that loads the plugin then reads
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -144,6 +145,12 @@ class WriteResult:
     #: None when nothing was written (an empty population has no carrier
     #: to claim).
     claims_prim: Optional[str] = None
+    #: Optional 0.3.0 state primvars this population did not carry on
+    #: every cell, so they were left unauthored rather than defaulted.
+    #: Reported because "the tumour has no oxygen column" and "the
+    #: tumour is anoxic" look identical in a viewer, and only one of
+    #: them is a result.
+    state_absent: Tuple[str, ...] = ()
 
     def describe(self) -> str:
         size = self.bytes_written / 1048576
@@ -170,6 +177,9 @@ class WriteResult:
             text += f"; coloured by {self.colour_by} [{lo:g}, {hi:g}]"
         elif self.colour_skipped:
             text += f"; colour-by skipped: {self.colour_skipped}"
+        if self.state_absent:
+            text += ("; not carried by every cell, so unauthored: "
+                     + ", ".join(self.state_absent))
         if self.sizes:
             text += "; sized from the library: " + ", ".join(
                 f"{token} {rec['diameter_um']:.1f} um "
@@ -231,6 +241,75 @@ DEFAULT_DIAMETER_UM = 10.0
 
 #: ``size_source`` for a cell drawn at its own ``scale_um``.
 EXPLICIT_SIZE = "scale_um on the cell"
+
+
+#: The engine oxygen field is normalised so that 0.21 is an arterial
+#: 100 mmHg (``vascular_module``); the vocabulary's ``bio:cell:oxygen``
+#: is mmHg. One conversion, named, in one place -- see
+#: ``cognisom/core/antigen_presentation.py`` for what happened the last
+#: time these two scales met without one.
+MMHG_PER_FIELD_UNIT = 100.0 / 0.21
+
+
+#: The unit each engine field is in, by its ``SpatialField.name``. A
+#: field absent from this table is REFUSED by :func:`field_for_stage`
+#: rather than guessed, because ``bio:field:units`` is a closed set and
+#: a wrong unit is worse than no file. ``oxygen`` is the one that is
+#: converted (field units to mmHg); the rest are already in the unit
+#: named here.
+FIELD_UNITS_BY_ENGINE_FIELD: Dict[str, str] = {
+    "oxygen": "mmHg",
+    "glucose": "mM",
+    "lactate": "mM",
+    "testosterone": "nM",
+    "dht": "nM",
+    "ifn_gamma": "ng/mL",
+}
+
+
+def _finite(raw: Any) -> Optional[float]:
+    """``raw`` as a float, or None if it is absent or not a number."""
+    if raw is None:
+        return None
+    try:
+        value = float(getattr(raw, "value", raw))
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _resolved_oxygen_mmhg(cell: Any) -> Optional[float]:
+    """The cell's pO2 in mmHg, or None when it carries none.
+
+    Reads the two shapes that actually reach this writer: an engine
+    ``CellState``, whose ``.oxygen`` is in FIELD units, and a
+    ``BioCell``, whose oxygen is nested at ``.metabolic.oxygen`` in the
+    same field units (``sync`` puts it there). A ``SceneCell`` from the
+    Workbench composer carries neither and must come back None -- an
+    unauthored primvar, not a zero, which would publish every composed
+    scene as anoxic tissue.
+    """
+    value = _finite(getattr(cell, "oxygen", None))
+    if value is None:
+        metabolic = getattr(cell, "metabolic", None)
+        if metabolic is not None:
+            value = _finite(getattr(metabolic, "oxygen", None))
+    return None if value is None else max(0.0, value * MMHG_PER_FIELD_UNIT)
+
+
+def _resolved_mhc1_surface(cell: Any) -> Optional[float]:
+    """Surface MHC class I in [0, 1], or None when the cell carries none.
+
+    ``mhc1_surface`` first and deliberately: on an engine ``CellState``
+    that is the clonal level times the hypoxic factor, and the
+    vocabulary asks for the surface -- what a T cell can see -- not the
+    gene. ``mhc1_expression`` is the fallback, for a ``BioImmuneCell``
+    and for any caller written before the hypoxic factor existed.
+    """
+    value = _finite(getattr(cell, "mhc1_surface", None))
+    if value is None:
+        value = _finite(getattr(cell, "mhc1_expression", None))
+    return None if value is None else max(0.0, value)
 
 
 def _resolved_diameter_of(cell: Any) -> Tuple[float, str]:
@@ -725,6 +804,26 @@ def write_cells(path: str, cells: Sequence[Any], *,
     primvar("displayColor", Sdf.ValueTypeNames.Color3fArray,
             Vt.Vec3fArray.FromNumpy(colours))
 
+    # Simulation state, new in vocabulary 0.3.0. Authored only when
+    # every cell in the population carries it: a primvar needs one
+    # value per instance, and the vocabulary forbids a default here
+    # because 0 mmHg is anoxia and 0.0 class I is total escape -- a
+    # Workbench scene, whose SceneCell carries neither, would otherwise
+    # be published as a dead invisible tumour. Unauthored is a
+    # `primvar.optional` WARNING and the stage still conforms.
+    o2 = [_resolved_oxygen_mmhg(c) for c in cells]
+    if all(v is not None for v in o2):
+        primvar("bio:cell:oxygen", Sdf.ValueTypeNames.FloatArray,
+                Vt.FloatArray.FromNumpy(np.array(o2, dtype="float32")))
+    else:
+        result.state_absent += ("bio:cell:oxygen",)
+    mhc1 = [_resolved_mhc1_surface(c) for c in cells]
+    if all(v is not None for v in mhc1):
+        primvar("bio:cell:mhc1", Sdf.ValueTypeNames.FloatArray,
+                Vt.FloatArray.FromNumpy(np.array(mhc1, dtype="float32")))
+    else:
+        result.state_absent += ("bio:cell:mhc1",)
+
     # What kind of cell this is, in a vocabulary someone else reads.
     terms, missing = [], set()
     for cell in cells:
@@ -852,3 +951,83 @@ def write_scene(path: str, scene: Any, **kwargs: Any) -> WriteResult:
     cells += [c for c in getattr(scene, "immune_cells", ()) or ()
               if id(c) not in seen]
     return write_cells(path, cells, **kwargs)
+
+
+# ── the engine boundary for vessels and fields (Bio-USD 0.4.0) ───────
+#
+# These two exist so that exactly one place knows the engine's units.
+# `standard.write` deliberately does not read `capillary_id`, `oxygen`
+# or `flow_rate` off a simulator object, because a field-unit 0.21
+# passed in as mmHg is numerically plausible and no range check could
+# catch it. Everything that converts, converts here.
+
+
+def vessels_from_capillaries(capillaries: Iterable[Any]) -> List[Dict[str, Any]]:
+    """Adapt the engine's ``Capillary`` objects for ``write_vessels``.
+
+    The conversion this performs, and the reason it is not a loop in a
+    caller: ``Capillary.oxygen`` is in the oxygen FIELD's units, where
+    0.21 is an arterial 100 mmHg, and ``bio:vessel:oxygen`` is mmHg.
+    Passing it through unconverted writes 0.21 mmHg -- an essentially
+    anoxic lumen -- and the file still validates, because 0 mmHg is a
+    legitimate collapsed vessel.
+
+    ``flow_rate`` is already mm/s (``vascular_module`` says so beside
+    the field) and needs no conversion; it is renamed because the
+    standard's writer reads ``flow``.
+    """
+    out: List[Dict[str, Any]] = []
+    for i, cap in enumerate(capillaries):
+        record: Dict[str, Any] = {
+            "id": int(getattr(cap, "capillary_id", i) or i),
+            "type": str(getattr(cap, "vessel_type", "capillary")),
+            "start": tuple(float(c) for c in cap.start),
+            "end": tuple(float(c) for c in cap.end),
+        }
+        for key, attr, scale in (
+                ("oxygen", "oxygen", MMHG_PER_FIELD_UNIT),
+                ("flow", "flow_rate", 1.0),
+                ("exchange_radius", "exchange_radius", 1.0),
+                ("diameter", "diameter", 1.0)):
+            value = _finite(getattr(cap, attr, None))
+            if value is not None:
+                record[key] = max(0.0, value * scale)
+        out.append(record)
+    return out
+
+
+def field_for_stage(spatial_field: Any) -> Dict[str, Any]:
+    """Adapt one engine ``SpatialField`` for ``write_field``.
+
+    Two conversions and one convention:
+
+    * **Units.** The oxygen field is in the engine's normalised units
+      and goes out as mmHg; every other field this engine carries is
+      already in a unit the vocabulary knows, so only oxygen scales.
+      A field whose unit cannot be named is REFUSED rather than written
+      as ``dimensionless``, because a number with the wrong unit
+      attached is worse than a number with none.
+    * **Origin.** ``SpatialField`` indexes by ``floor(position /
+      resolution)``, so voxel (0,0,0) spans ``[0, resolution)`` and its
+      CENTRE -- which is what ``bio:field:origin`` means -- is at half a
+      resolution, not at zero.
+    """
+    name = str(getattr(spatial_field, "name", "field"))
+    res = float(getattr(spatial_field, "resolution", 1.0))
+    values = np.asarray(spatial_field.concentration, dtype="float32")
+    units = FIELD_UNITS_BY_ENGINE_FIELD.get(name)
+    if units is None:
+        raise ValueError(
+            f"no unit on record for the engine field {name!r}, so it "
+            "cannot be written: add it to FIELD_UNITS_BY_ENGINE_FIELD "
+            "with a source. Writing it as 'dimensionless' would attach "
+            "a wrong unit rather than no unit.")
+    scale = MMHG_PER_FIELD_UNIT if name == "oxygen" else 1.0
+    return {
+        "name": name,
+        "values": values * scale,
+        "units": units,
+        # The CENTRE of voxel (0,0,0), not its corner. See above.
+        "origin": (res / 2.0, res / 2.0, res / 2.0),
+        "spacing": (res, res, res),
+    }

@@ -104,7 +104,10 @@ from .standard import register_schema, schema_is_known          # noqa: E402
 #: with one WARNING, and the written files are the same either way.
 schema_registered = standard.schema_registered
 
-__version__ = "0.2.0"
+# Follows the vocabulary rather than restating it: a hand-copied
+# "0.2.0" sat here through the 0.3.0 bump with nothing asserting it,
+# which is the drift this package's own docstring warns about.
+__version__ = standard.VERSION
 
 __all__ = [
     # Bio-USD 0.2.0 schema plugin

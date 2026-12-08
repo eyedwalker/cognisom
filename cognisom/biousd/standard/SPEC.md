@@ -1,4 +1,4 @@
-# Bio-USD 0.2.0 — specification
+# Bio-USD 0.4.0 — specification
 
 Bio-USD is a convention for carrying a population of biological cells in an OpenUSD stage. It adds no prim types: cells are instances of a `UsdGeom.PointInstancer`, and their biology is a set of `varying` primvars on that instancer, one value per instance. Any OpenUSD tool draws it unmodified; an ontology-aware tool can join it to other data through the Cell Ontology term each cell may carry. Since 0.2.0 an optional codeless API schema, `BioCellAPI`, declares those primvars to tools that load its plugin; a file is conforming with or without it.
 
@@ -41,6 +41,50 @@ All are `varying` (one value per instance) and must have exactly as many values 
 | `bio:cell:age` | `float[]` | no | h | ≥ 0 | Time since the cell's last division. |
 | `bio:cell:alive` | `bool[]` | no | — | — | Viability. A dead cell may be kept in the stage for an animation; a consumer that counts cells should check it. |
 | `bio:cell:volume` | `float[]` | no | — | ≥ 0 | Volume relative to the type's resting volume (1.0 = resting). The instance scale carries the absolute diameter in um. |
+| `bio:cell:oxygen` | `float[]` | no | mmHg | ≥ 0 | Partial pressure of oxygen at the cell. Arterial blood is about 100, normoxic tissue 40-60, hypoxic below about 10, anoxic below about 0.1. Absent, not 0.0, when the engine does not model oxygen. |
+| `bio:cell:mhc1` | `float[]` | no | — | ≥ 0 | Surface MHC class I relative to this cell type's unperturbed level (1.0 = unperturbed, 0.0 = none on the surface). The SURFACE level, not the transcript: under hypoxia the two move in OPPOSITE directions -- class I mRNA rises while the protein is degraded -- so only the surface says what a cytotoxic T cell can see. Absent, not 1.0, when unmodelled. |
+
+## Vasculature (0.4.0)
+
+The carrier is a `UsdGeom.BasisCurves`. A stage may hold several; each that authors `bio:vessel:id` or applies `BioVesselAPI` is a vasculature carrier. It is optional: a stage with cells and no vessels is conforming, and so is a stage with vessels and no cells.
+
+| attribute | meaning |
+|---|---|
+| `type` | `linear`; a vessel is a polyline, and a writer that needs a smooth path subdivides it into more points rather than changing the basis |
+| `points` | centreline vertices, um |
+| `curveVertexCounts` | vertices per vessel; a straight segment is 2 |
+| `widths` | LUMEN DIAMETER, um, with `vertex` interpolation -- a diameter and not a radius, matching `scales` on the cell carrier, because the two being different would be a trap |
+
+Per-vessel primvars are **`uniform`** -- one value per curve, not per vertex. That is the difference from the cell carrier, where every primvar is `varying`, and it is silent when wrong: a reader without the schema sees `constant` and a renderer paints every vessel with the first one's values.
+
+| name | type | required | units | allowed values | meaning |
+|---|---|---|---|---|---|
+| `bio:vessel:id` | `int[]` | **yes** | — | — | Stable identifier, unique within the carrier. |
+| `bio:vessel:type` | `token[]` | **yes** | — | `capillary`, `arteriole`, `venule`, `sinusoid`, `lymphatic` | Vessel lineage. |
+| `bio:vessel:oxygen` | `float[]` | no | mmHg | ≥ 0 | Partial pressure of oxygen IN THE LUMEN -- the value the vessel supplies to the tissue, not what the tissue around it has reached. Arterial blood is about 100, a capillary 60-100, a venule 30-40. Same unit as bio:cell:oxygen, and for the same reason. |
+| `bio:vessel:flow` | `float[]` | no | mm/s | ≥ 0 | Centreline flow velocity. A perfused capillary runs at roughly 0.5-1; zero means a vessel that is present and carrying nothing, which is a tumour-vasculature state and not the same as a vessel that is absent. |
+| `bio:vessel:exchangeRadius` | `float[]` | no | um | ≥ 0 | Krogh radius: the radial distance over which this vessel supplies tissue. A consumer can draw the supplied territory from this without re-deriving it. |
+
+## Sampled fields (0.4.0)
+
+The carrier is a `UsdGeom.Scope` -- inert, so no renderer tries to draw it and fails. Bio-USD carries a field as **data** and says so: the grid, its units and its placement. none. This is not a renderable volume and does not pretend to be one.
+A writer that wants a rendered volume authors a `UsdVol` volume beside this one and leaves this one authoritative; resampling is the consumer's choice, not a loss the file took on its behalf.
+
+A prim is a field when it authors `bio:field:name` or applies `BioFieldAPI`. These are **attributes, not primvars**: a field is not a per-element property of a geometric prim.
+
+Two conventions decide whether the numbers mean anything, so both are stated rather than left to convention:
+
+- **`bio:field:values` is X FASTEST**: `index = i + nx*(j + ny*k)`. The other convention is equally common, and a grid read the wrong way round looks like a field rather than like an error. (In numpy this is `ravel(order="F")` on an `(nx, ny, nz)` array -- *not* the default.)
+- **`bio:field:origin` is the CENTRE of voxel (0,0,0)**, not its corner. The centre is what an interpolating reader needs, and the difference is half a voxel of silent offset.
+
+| name | type | required | units | allowed values | meaning |
+|---|---|---|---|---|---|
+| `bio:field:name` | `token` | **yes** | — | — | What the field is a concentration of: a solute, a gas or a signal. Free, because a vocabulary of every biological species is not a thing this standard can close. |
+| `bio:field:units` | `token` | **yes** | — | `mmHg`, `mM`, `uM`, `nM`, `pM`, `ng/mL`, `dimensionless` | Unit of every value. A closed set: see FIELD_UNITS. |
+| `bio:field:gridSize` | `int3` | **yes** | — | — | Voxel counts (nx, ny, nz). `values` must hold exactly nx*ny*nz entries. |
+| `bio:field:origin` | `float3` | **yes** | um | — | THE CENTRE of voxel (0, 0, 0), in the stage's own coordinates. The centre and not the corner, because that is what an interpolating reader needs and the difference is half a voxel of silent offset. |
+| `bio:field:spacing` | `float3` | **yes** | um | — | Voxel pitch along each axis. May differ per axis. |
+| `bio:field:values` | `float[]` | **yes** | — | — | The samples, X FASTEST: index = i + nx*(j + ny*k). Stated because the alternative convention is equally common and a grid read the other way round looks like a field, not like an error. |
 
 ## Ontology terms
 
@@ -100,6 +144,16 @@ A stage conforms when it opens, declares the stage metadata above, holds at leas
 | `primvar.range` | error | A numeric value is below its minimum. |
 | `primvar.curie` | error / warning | Error: an ontology term is not a `CL:`/`NCIT:` CURIE. Warning: no cell asserts a term. |
 | `primvar.id` | error | `bio:cell:id` is not unique within the carrier. |
+| `vessel.type` | error | A vasculature carrier is not a `BasisCurves`. |
+| `vessel.counts` | error | `curveVertexCounts` does not sum to the number of `points`, or a vessel has fewer than two vertices. |
+| `vessel.widths` | error / warning | Error: a vessel has a non-positive lumen diameter. Warning: `widths` is absent, so a renderer picks its own. |
+| `vessel.primvar` | error | A per-vessel primvar is missing, has the wrong type, is not `uniform`, or does not have one value per vessel. |
+| `vessel.id` | error | `bio:vessel:id` is not unique within the carrier. |
+| `field.attr` | error | A required `bio:field:*` attribute is not authored, or has a value type other than the one stated. |
+| `field.length` | error | `bio:field:values` does not hold `gridSize[0] * gridSize[1] * gridSize[2]` entries. |
+| `field.gridSize` | error | A `bio:field:gridSize` component is not positive. |
+| `field.spacing` | error | A `bio:field:spacing` component is not positive. |
+| `field.units` | error | `bio:field:units` is outside the closed set. |
 | `primvar.optional` | warning | An optional primvar is not authored. |
 | `schema.misapplied` | error | `BioCellAPI` is applied to a prim that is not a `PointInstancer`. |
 | `schema.notApplied` | warning | A cell population does not apply `BioCellAPI` (a 0.1 file; still conforming). |

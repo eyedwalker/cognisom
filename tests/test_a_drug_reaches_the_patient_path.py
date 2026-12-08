@@ -140,14 +140,18 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
         "morphogen": False, "cell_mechanics": False}
 
 #: SU2C SC_9184_T through EngineRunner(patient=..., drugs=...): 48 h,
-#: ring, seed 11, immune off, measured 2026-11-10. Re-measure, do not
-#: re-pin. They equal the override-driven arms in
+#: ring, seed 11, immune off. Re-measure, do not re-pin. They equal the
+#: override-driven arms in
 #: test_an_agonist_is_applied_as_activation.SHIPPED_48H, which is the
 #: point: the patient path now reaches the same physics.
+#:
+#: RE-MEASURED 2026-12-06 with the AR drive spread on by default. Only
+#: `signalling` moved, because it is a mean of a now-spread quantity;
+#: `cancer` is unmoved, because the spread does not reach division.
 MEASURED_48H = {
-    None:           {"signalling": 0.9995, "cancer": 160},
-    "Enzalutamide": {"signalling": 3.0485, "cancer": 160},
-    "Darolutamide": {"signalling": 0.1000, "cancer": 10},
+    None:           {"signalling": 1.0586, "cancer": 160},
+    "Enzalutamide": {"signalling": 3.2287, "cancer": 160},
+    "Darolutamide": {"signalling": 0.1008, "cancer": 10},
 }
 
 

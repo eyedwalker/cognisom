@@ -1,7 +1,7 @@
 # Bio-USD
 
 **Biological cells on OpenUSD, as a convention anyone can write to.**
-Draft v0.2.0 · Apache 2.0 · [SPEC.md](SPEC.md) · DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) (this version: [10.5281/zenodo.23700359](https://doi.org/10.5281/zenodo.23700359))
+Draft v0.4.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) (0.4.0 is not archived yet, so there is no version DOI for it; 0.2.0's is [10.5281/zenodo.23700359](https://doi.org/10.5281/zenodo.23700359))
 
 A Bio-USD file is an ordinary OpenUSD stage. Cells are instances of a
 `PointInstancer`; what each cell *is* rides along as per-instance primvars.
@@ -14,7 +14,7 @@ annotate their 150 million cells with the same identifiers.
 ```
 #usda 1.0
 (
-    customLayerData = { string "bio:version" = "0.2.0" }
+    customLayerData = { string "bio:version" = "0.4.0" }
     defaultPrim = "Cells"
     metersPerUnit = 1e-06
     upAxis = "Y"
@@ -210,9 +210,23 @@ cannot register, and the registry skips them silently.
   mean something outside the tool that wrote it. Terms are resolved by
   exact label match only — a fuzzy search returned four wrong tissues
   with full confidence.
-- **No prim types.** The schema is applied to an existing `PointInstancer`
-  and is optional; nothing here needs it, and that is deliberate: it is
-  why the files open everywhere.
+- **No prim types.** Each carrier is stock geometry — cells on a
+  `PointInstancer`, vessels on a `BasisCurves`, a field on a `Scope` — and
+  each applied schema is optional; nothing here needs one, and that is
+  deliberate: it is why the files open everywhere.
+- **A field is data, not a volume.** OpenUSD's volume story is a
+  `UsdVolVolume` pointing at an external `.vdb`, which needs OpenVDB to
+  write and loses the "opens with nothing installed" property. Bio-USD
+  carries the grid inline and says plainly that it is not renderable; a
+  tool that wants to render resamples it, or authors a `UsdVol` volume
+  beside it. Claiming to be a volume format would be the dishonest
+  option, not the generous one.
+- **Only cells are permissive about input shape.** `write_vessels` takes
+  mappings and refuses arbitrary objects, because an attribute named
+  `oxygen` on someone's vessel class carries their normalisation and
+  `bio:vessel:oxygen` is mmHg. A normalised 0.21 passed through is a
+  legal pressure — a collapsed vessel — so no range check, validator or
+  reader could catch it. A dict key is typed on purpose.
 - **Not a simulation format.** It says what cells are and where, not how
   they got there. It is meant to sit beside MultiCellDS, the community
   standard for multicellular data, not replace it; the ontology term is
@@ -243,10 +257,13 @@ read.
 
 ## Examples
 
-`examples/` holds three files written by the reference writer, with the
+`examples/` holds four files written by the reference writer, with the
 script that made them: a 200-cell scene as readable `.usda`, a 10,000-cell
-tissue slab, and a 2,000-cell scene coloured by a per-cell field. All three
-apply the schema and carry claims.
+tissue slab, a 2,000-cell scene coloured by a per-cell field, and a
+1,200-cell scene carrying all three carriers at once — the cells, the two
+margin capillaries, and the oxygen field they sit in. All four apply the
+schema and carry claims. The per-cell values in them are illustrative,
+with a fixed seed, like the positions; the units and the shape are real.
 
 ## Feedback
 
@@ -259,6 +276,49 @@ useful or a nuisance, and what is missing for your tool to read it.
 See [CITATION.cff](CITATION.cff). Please cite the version you wrote to.
 
 ## Changes
+
+**0.4.0** (2026-12-08)
+
+- **Vasculature.** A `UsdGeom.BasisCurves` carrier whose curves are vessel
+  centrelines, with the lumen diameter in `widths` (micrometres, as `scales`
+  carries a cell's) and per-vessel `bio:vessel:*` primvars: `id`, `type`,
+  `oxygen` (mmHg in the lumen), `flow` (mm/s) and `exchangeRadius` (um).
+  Applied schema `BioVesselAPI`, capability `biousd.vasculature`.
+- Those primvars are **`uniform`** -- one value per curve, not per vertex.
+  Getting it wrong is silent: a reader without the plugin sees `constant`
+  and a renderer paints every vessel with the first one's values, so the
+  validator makes a wrong interpolation an error.
+- **Sampled scalar fields.** A `Scope` carrying a regular grid as
+  `bio:field:*` attributes: `name`, `units` (a closed set), `gridSize`,
+  `origin`, `spacing` and `values`. Applied schema `BioFieldAPI`,
+  capability `biousd.fields`. This is **data, not a renderable volume**,
+  and the spec says so rather than implying otherwise.
+- `bio:field:values` is **X fastest** and `bio:field:origin` is the
+  **centre** of voxel (0,0,0). Both stated, because the alternative
+  convention is equally common in each case and a grid read the wrong way
+  round looks like a field rather than like an error.
+- A stage may carry vessels or a field with **no cells** and still conform:
+  an angiography has no cells and a diffusion solve has no cells, and
+  `carrier.none` is now an error only when a stage carries nothing at all.
+- Both carriers are optional, so every 0.3.0 file is unchanged and still
+  conforming.
+
+**0.3.0** (2026-12-08)
+
+- Two optional per-cell primvars: `bio:cell:oxygen` (mmHg) and
+  `bio:cell:mhc1` (surface class I, relative to the cell type's
+  unperturbed level). Additive, so a 0.2.0 file is still conforming and
+  a 0.2.0 reader ignores them.
+- `bio:cell:oxygen` is in **mmHg**, not a normalised 0-1. Engines
+  normalise oxygen differently and two such scales in one codebase were
+  found 1.6x apart, meeting without a conversion exactly where the
+  difference changed an outcome. A stage is read by tools its writer
+  did not write, so the unit is named here and the writer converts.
+- Both must be left **unauthored rather than defaulted** when an engine
+  does not model them. Their "empty" values are real measurements:
+  0 mmHg is anoxia and 0.0 surface class I is complete immune escape, so
+  a writer that defaults them publishes a dead, invisible tumour in a
+  file that still validates. Unauthored is a `primvar.optional` warning.
 
 **0.2.0** (2026-10-27)
 

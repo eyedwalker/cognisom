@@ -21,18 +21,39 @@ seeds, in the shipped section configuration. What came back:
      18.7 cells (0.70%) against a worst seed spread of 23; divisions
      0.40% against 25.
 
-  3. THE REASON, and the thing this file pins: AR signalling has almost
-     no cell-to-cell variation WITHIN an arm. Every untreated cancer
-     cell sits within ~3e-4 of every other, just under 1.0. The
+  3. THE REASON, and the thing this file pins: the quantity the band
+     GATES has almost no cell-to-cell variation within an arm. Every
+     untreated cancer cell sits within ~1e-3 of every other. The
      variation is between arms (1.00 / 0.50 / 0.10), not between cells.
 
 (3) is why the band is nearly irrelevant and why moving it would not
 answer the external tension. A graded association needs cells that
-DIFFER in AR drive; the engine gives them all the same number. Dialling
-the band narrower would flatten nothing and grade nothing -- there is
-nothing in the band's range to grade. It would, however, move every
-pinned division count in the suite. So the fix is cell-to-cell
-variation in AR drive, not a different threshold.
+DIFFER in the gated quantity; the engine gives them all the same
+number. Dialling the band narrower would flatten nothing and grade
+nothing -- there is nothing in the band's range to grade. It would,
+however, move every pinned division count in the suite. So the fix is
+cell-to-cell variation, not a different threshold.
+
+UPDATED 2026-12-06, AND THE UPDATE IS THE INTERESTING PART. The
+cell-to-cell variation (3) asked for has since landed: ar_drive_sigma
+defaults to the sourced 0.34, and absolute AR signalling now spans
+0.545 to 1.786 in an untreated arm -- 1.24 wide, where this file
+originally measured 3e-4. Finding (3) still holds anyway, because the
+band does not gate absolute signalling. Both AR couplings read
+SUPPRESSION -- signalling with each cell's own drive divided out -- and
+suppression is an arm-level fact by construction, so it still takes
+about four discrete values and still has ~1e-3 of within-arm spread.
+Every test below therefore measures suppression, which is the quantity
+whose relationship to the band decides a branch.
+
+So the external tension is NOT resolved by the spread landing, and the
+methods page says so: the engine now has cells that differ in AR drive
+and still nothing graded for a cross-tumour correlation to correspond
+to, because drive does not reach proliferation. Why it does not --
+keying division on absolute signalling made an agonist-driven arm
+outgrow vehicle by 33%, contradicting Balbas 2013 -- is recorded at the
+division gate in cellular_module and in
+test_what_the_ar_spread_can_and_cannot_grade.
 
 Two traps this had to get past, both recorded because each gave a
 confident wrong answer first:
@@ -82,9 +103,14 @@ EXPECTED = {
     "enzalutamide": 0.10,
     "castration": 0.50,
 }
-#: The widest p01..p99 spread any arm showed. Pinned an order of
-#: magnitude loose: the claim is "no spread", not this exact value.
-WIDEST_WITHIN_ARM_SPREAD = 1e-3
+#: The widest p01..p99 spread any arm showed, as a fraction of that
+#: arm's own median. RELATIVE since 2026-12-06, because the arms sit at
+#: 0.10, 0.50 and 1.00 and an absolute bound was ten times tighter on
+#: one than another. The floor is the AR field solve's own noise, about
+#: 1.05e-3 of the level, present at ar_drive_sigma 0 too; this is
+#: pinned a factor of three above it because the claim is "no spread",
+#: not this exact value.
+WIDEST_WITHIN_ARM_SPREAD = 3e-3
 
 
 def _run(scenario, drugs=None, hours=24.0, seed=11):
@@ -99,27 +125,60 @@ def _run(scenario, drugs=None, hours=24.0, seed=11):
     return runner
 
 
-def _signalling(runner) -> np.ndarray:
+def _gated(runner) -> np.ndarray:
+    """SUPPRESSION per cancer cell -- the quantity the dead band gates.
+
+    This is the number compared against AR_INTACT_ABOVE in both AR
+    couplings, so it is the only one whose spread can decide a branch.
+    It used to be absolute signalling, read through the cellular
+    module's `_ar_signalling`; that wrapper was deleted when the
+    division gate was rekeyed, and absolute signalling stopped being
+    the gated quantity at the same moment.
+    """
     cel = runner.engine.modules["cellular"]
     cancer = [cid for cid, c in cel.cells.items() if c.cell_type == "cancer"]
     return np.asarray(
-        [s for s in (cel._ar_signalling(c) for c in cancer) if s is not None],
+        [s for s in (cel._ar_suppression(c) for c in cancer)
+         if s is not None],
+        dtype=float)
+
+
+def _absolute(runner) -> np.ndarray:
+    """ABSOLUTE AR signalling per cancer cell: drive included, gated by
+    nothing. Here so the spread this file originally asked for can be
+    shown to have arrived."""
+    cel = runner.engine.modules["cellular"]
+    ar = runner.engine.modules["ar_signaling"]
+    cancer = [cid for cid, c in cel.cells.items() if c.cell_type == "cancer"]
+    return np.asarray(
+        [s for s in (ar.signalling_fraction(c) for c in cancer)
+         if s is not None],
         dtype=float)
 
 
 @pytest.fixture(scope="module")
-def untreated():
-    return _signalling(_run("Baseline"))
+def _untreated_run():
+    return _run("Baseline")
+
+
+@pytest.fixture(scope="module")
+def untreated(_untreated_run):
+    return _gated(_untreated_run)
+
+
+@pytest.fixture(scope="module")
+def untreated_absolute(_untreated_run):
+    return _absolute(_untreated_run)
 
 
 @pytest.fixture(scope="module")
 def enzalutamide():
-    return _signalling(_run("Baseline", drugs=("Enzalutamide",)))
+    return _gated(_run("Baseline", drugs=("Enzalutamide",)))
 
 
 @pytest.fixture(scope="module")
 def castration():
-    return _signalling(_run("Androgen Deprivation"))
+    return _gated(_run("Androgen Deprivation"))
 
 
 # ── the shape: one number per arm ──────────────────────────────────
@@ -127,29 +186,35 @@ def castration():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("arm", sorted(EXPECTED))
-def test_every_cell_in_an_arm_has_the_same_ar_signalling(
+def test_every_cell_in_an_arm_has_the_same_gated_ar_suppression(
         arm, untreated, enzalutamide, castration):
-    """The finding. Cell-to-cell spread within an arm is ~1e-4, so the
-    engine has no graded AR signalling for a correlation to grade."""
+    """The finding, on the quantity the band gates. Cell-to-cell spread
+    in suppression within an arm is ~1e-3 of its level, so the engine
+    has nothing graded for the band's value to decide between."""
     sig = {"untreated": untreated, "enzalutamide": enzalutamide,
            "castration": castration}[arm]
     assert sig.size, f"{arm}: no mapped cancer cells, nothing measured"
+    # RELATIVE: the arms sit at 0.10, 0.50 and 1.00, so an absolute
+    # bound would be ten times tighter on one than another.
     spread = float(np.percentile(sig, 99) - np.percentile(sig, 1))
-    assert spread <= WIDEST_WITHIN_ARM_SPREAD, (
-        f"{arm}: AR signalling now spans {spread:.2e} between cells "
-        f"(was <= {WIDEST_WITHIN_ARM_SPREAD:.0e}). If the engine has "
-        "gained real cell-to-cell variation in AR drive this is GOOD "
-        "news -- it is what limitation 2 on ?page=methods asks for. "
-        "Re-measure, update the page, and do not simply widen this.")
+    relative = spread / float(np.median(sig))
+    assert relative <= WIDEST_WITHIN_ARM_SPREAD, (
+        f"{arm}: gated suppression now spans {relative:.2e} of its "
+        f"median between cells (was <= {WIDEST_WITHIN_ARM_SPREAD:.0e}). "
+        "This is the quantity that decides a branch, so if it has "
+        "started to spread, the band IS load-bearing now and this "
+        "file's conclusion no longer holds. Re-measure, update "
+        "?page=methods, and do not simply widen this.")
     assert float(np.median(sig)) == pytest.approx(EXPECTED[arm], abs=0.01), (
-        f"{arm}: median signalling moved off {EXPECTED[arm]}")
+        f"{arm}: median suppression moved off {EXPECTED[arm]}")
 
 
 @pytest.mark.slow
 def test_the_between_arm_difference_dwarfs_the_between_cell_spread(
         untreated, enzalutamide):
-    """All of the engine's AR variation is between arms. 0.9 apart
-    across the drug, ~1e-4 apart between cells in either."""
+    """All of the engine's GATED variation is between arms. 0.9 apart
+    across the drug, ~1e-3 apart between cells in either. Absolute
+    signalling is a different story now -- see the test below."""
     between_arms = abs(float(np.median(untreated))
                        - float(np.median(enzalutamide)))
     within = max(
@@ -159,15 +224,41 @@ def test_the_between_arm_difference_dwarfs_the_between_cell_spread(
         f"between arms {between_arms:.4f}, within an arm {within:.2e}")
 
 
+@pytest.mark.slow
+def test_absolute_signalling_does_now_vary_between_cells(
+        untreated, untreated_absolute):
+    """The variation this file originally asked for HAS arrived, and it
+    changes nothing about the band -- which is the whole point of
+    separating the two quantities.
+
+    Measured 2026-12-06: absolute signalling spans ~1.24 across an
+    untreated arm, against the ~3e-4 recorded here on 2026-11-17, while
+    the gated quantity in the same cells is still flat. If this ever
+    goes back to flat, ar_drive_sigma has been turned off and
+    limitation 2 on ?page=methods has regressed.
+    """
+    absolute_spread = float(untreated_absolute.max()
+                            - untreated_absolute.min())
+    gated_spread = float(untreated.max() - untreated.min())
+
+    assert absolute_spread > 0.5, (
+        f"absolute AR signalling spans only {absolute_spread:.2e}; the "
+        "AR drive spread has been turned off")
+    assert gated_spread < absolute_spread / 100.0, (
+        f"gated {gated_spread:.2e} against absolute {absolute_spread:.2e}"
+        " -- a coupling is reading absolute signalling again")
+
+
 # ── why the band cannot matter under a drug ────────────────────────
 
 
 @pytest.mark.slow
 def test_a_blocked_cell_sits_far_below_every_plausible_dead_band(
         enzalutamide):
-    """Enzalutamide puts every cell at ~0.10 of eugonadal -- below 0.80
-    as surely as below 1.00. That is why the whole 0.80-1.00 sweep gave
-    identical treated runs: every band takes the same branch."""
+    """Enzalutamide puts every cell at ~0.10 of its own baseline --
+    below 0.80 as surely as below 1.00. That is why the whole 0.80-1.00
+    sweep gave identical treated runs: every band takes the same
+    branch."""
     assert float(enzalutamide.max()) < 0.80, (
         f"a blocked cell reached {enzalutamide.max():.4f}; the band "
         "sweep's conclusion that no band can change a treated run "
@@ -178,8 +269,13 @@ def test_a_blocked_cell_sits_far_below_every_plausible_dead_band(
 @pytest.mark.slow
 def test_no_untreated_cell_sits_in_the_band_sensitive_window(untreated):
     """Below 0.98 is where a band of 0.95 differs from one of 0.98.
-    Untreated cells are all above it, so only a band at 1.00 bites --
-    and that is the drift the dead band exists to absorb."""
+    Untreated cells are all above it in SUPPRESSION, so only a band at
+    1.00 bites -- and that is the drift the dead band exists to absorb.
+
+    Note this would FAIL on absolute signalling, where the lowest
+    untreated cell is at 0.545: it is suppression that keeps the band
+    inert, not the absence of variation.
+    """
     assert float(untreated.min()) >= 0.98, (
         f"an untreated cell fell to {untreated.min():.4f}, inside the "
         "window where the band's value changes which branch is taken")

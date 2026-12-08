@@ -182,6 +182,20 @@ def chase_displacement(direction: np.ndarray, distance: float,
 logger = logging.getLogger(__name__)
 
 
+def _mhc1_surface_of(cell: Any) -> float:
+    """MHC-I an arriving killer would find on ``cell``.
+
+    ``mhc1_surface`` is the clonal level times the hypoxic factor (see
+    CellState); the fallback keeps the duck-typed target objects the
+    tests build working, and with ``mhc1_hypoxia`` off the two are equal
+    so every path through here is unchanged by default.
+    """
+    surface = getattr(cell, 'mhc1_surface', None)
+    if surface is None:
+        surface = getattr(cell, 'mhc1_expression', 1.0)
+    return float(surface)
+
+
 @dataclass
 class ImmuneCell:
     """State of an immune cell"""
@@ -1344,7 +1358,16 @@ class ImmuneModule(SimulationModule):
         as such rather than dressed up as a stress-ligand field.
         """
         kwargs = dict(
-            mhc1_expression=getattr(target_cell, 'mhc1_expression', 1.0),
+            # mhc1_surface, not mhc1_expression: what an arriving killer
+            # finds is the clone's level TIMES the hypoxic factor for
+            # where the cell is standing. The two are equal unless
+            # `mhc1_hypoxia` is on, so this is a no-op by default. The
+            # getattr chain keeps the duck-typed targets the tests build
+            # working -- a fixture cell with only mhc1_expression still
+            # reads correctly.
+            mhc1_expression=getattr(
+                target_cell, 'mhc1_surface',
+                getattr(target_cell, 'mhc1_expression', 1.0)),
             n_mutations=len(getattr(target_cell, 'mutations', None) or ()),
             # The CEILING, not the flat rate. This path has always been
             # graded, so it always wanted the ceiling; passing the flat
@@ -1388,7 +1411,10 @@ class ImmuneModule(SimulationModule):
         two cannot disagree about the same encounter.
         """
         return untyped_missing_self_decision(
-            mhc1_expression=getattr(target_cell, 'mhc1_expression', 1.0),
+            # mhc1_surface: see _nk_decision. No-op unless
+            # `mhc1_hypoxia` is on.
+            mhc1_expression=getattr(target_cell, 'mhc1_surface',
+                               getattr(target_cell, 'mhc1_expression', 1.0)),
             n_mutations=len(getattr(target_cell, 'mutations', None) or ()),
             max_kill_probability=self.nk_graded_ceiling,
             activation_threshold=self.nk_activation_threshold,
@@ -2140,7 +2166,23 @@ class ImmuneModule(SimulationModule):
             # empty *and* the surface expression to be above a small
             # epsilon -- the patent claim is the closed loop, not the
             # surface gate, so the threshold is intentionally lenient.
-            if cancer_cell.mhc1_expression < 0.05:
+            # mhc1_surface, so hypoxic suppression counts toward
+            # hiding the neoantigen pool. NOTE THE GATE IS LENIENT BY
+            # DESIGN (0.05, and the comment above says why), and the
+            # measured hypoxic floor is 0.373 of the normoxic level, so
+            # hypoxia ALONE cannot push a cell under it: a cancer cell
+            # at the 0.3 clonal baseline bottoms out at 0.112. Hypoxia
+            # therefore does not silence T-cell recognition through this
+            # path, and saying so is better than implying it does.
+            # Estephan's effect on CD8 visibility is graded -- unique
+            # presented peptides 2521 -> 184 -- and this gate cannot
+            # express that. The graded term is mhc_level in
+            # _target_kill_probability, which reads the same surface
+            # level and multiplies the recognition signal by it; that
+            # is the path hypoxia acts on for a T cell. This gate only
+            # catches a cell that is dark for some OTHER reason, which
+            # is what it was written for.
+            if _mhc1_surface_of(cancer_cell) < 0.05:
                 return False, None
             for pres in presentations:
                 match = self._tcr_repertoire.best_match(pres)
@@ -2166,7 +2208,7 @@ class ImmuneModule(SimulationModule):
             if self.nk_graded_missing_self:
                 return self._nk_untyped_decision(cancer_cell).recognized, None
             return missing_self_recognized(
-                cancer_cell.mhc1_expression,
+                _mhc1_surface_of(cancer_cell),
                 self.nk_missing_self_threshold,
             ), None
 
@@ -2245,7 +2287,18 @@ class ImmuneModule(SimulationModule):
             match = immune_cell.active_tcr_match
             outcome = kill_outcome(
                 affinity=match.affinity,
-                mhc_level=getattr(target_cell, 'mhc1_expression', 1.0),
+                # tcell_kill's own docstring defines mhc_level as the
+                # "fraction of MHC-I surface coverage", and it enters
+                # multiplicatively: signal = affinity * mhc_level *
+                # costim * occupancy. So this is where hypoxia bites
+                # for a T cell -- GRADED, not the lenient 0.05 display
+                # gate in _recognize. At the measured floor (0.373) a
+                # cognate pair's signal falls to 37% of its normoxic
+                # value, which is the shape of Estephan's result: fewer
+                # presented peptides, weaker recognition, not a cell
+                # that vanishes. mhc1_expression was only ever the best
+                # available proxy for coverage; it is the clonal level.
+                mhc_level=_mhc1_surface_of(target_cell),
                 costimulation=self.costimulation,
                 checkpoint_block=self.checkpoint_block,
                 # Lecture slide 52: exhausted clones cannot be rescued

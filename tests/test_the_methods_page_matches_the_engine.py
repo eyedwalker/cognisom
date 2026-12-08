@@ -179,13 +179,20 @@ def test_the_division_example_describes_the_code_that_runs():
 
     src = inspect.getsource(cm.CellularModule)
     # The one-sided test, and the division rather than multiplication.
-    assert "signalling < AR_INTACT_ABOVE" in src, (
+    # SUPPRESSION since 2026-12-06, not absolute signalling: the page
+    # names the same quantity, and the reason is in both.
+    assert "suppression < AR_INTACT_ABOVE" in src, (
         "the AR/division coupling is no longer the one-sided test the "
         "page describes")
-    assert "division_time = division_time / max(signalling" in src, (
+    assert "division_time = division_time / max(suppression" in src, (
         "AR no longer stretches the division interval by dividing by "
-        "the signalling fraction, so the page's worked example -- 'a "
-        "cell at half signalling takes twice as long' -- is wrong")
+        "the suppression fraction, so the page's worked example -- 'a "
+        "cell at half suppression takes twice as long' -- is wrong")
+    assert "_ar_suppression(cell_id)" in src, (
+        "the division gate must read suppression, with intrinsic AR "
+        "drive divided out; reading absolute signalling makes an "
+        "agonist-driven arm outgrow vehicle -- see "
+        "test_an_agonist_is_applied_as_activation")
     # And the gate really is the timer AND the clock, nothing else.
     assert "cell.age >= division_time and self._division_permitted" in src, (
         "the division gate changed shape; re-read it and update the "

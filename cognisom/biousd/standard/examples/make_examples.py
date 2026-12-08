@@ -36,6 +36,17 @@ LINEAGES = (
 )
 
 
+def _illustrative_po2(x, extent):
+    """pO2 in mmHg, falling off from a vessel on the +x face.
+
+    A plain exponential with a 150 um length scale, clamped to the
+    arterial value: the point is to show the primvar carrying a real
+    gradient in real units, not to model diffusion.
+    """
+    depth = max(0.0, float(extent) / 2.0 - float(x))
+    return round(float(95.0 * np.exp(-depth / 150.0)), 2)
+
+
 def _cells(rng, n, extent, lesion_fraction=0.2):
     cells = []
     n_lesion = int(n * lesion_fraction)
@@ -51,7 +62,17 @@ def _cells(rng, n, extent, lesion_fraction=0.2):
             cell_type=lineage, ontology_term=term,
             phase=("G1", "S", "G2", "M", "G0")[i % 5],
             age=float(rng.uniform(0.0, 24.0)), alive=True,
-            volume=float(rng.uniform(0.85, 1.15)), scale_um=diameter))
+            volume=float(rng.uniform(0.85, 1.15)), scale_um=diameter,
+            # The 0.3.0 state primvars, so the examples exercise them
+            # rather than warn that they are absent. ILLUSTRATIVE, not
+            # measured: a vessel is placed on the +x face and oxygen
+            # falls off with distance from it, and surface class I is
+            # held at the lineage's nominal level. The shape is
+            # realistic (an mmHg gradient of tens of microns, class I
+            # lower on a tumour cell); the numbers are a synthetic
+            # example with a fixed seed, like the positions above.
+            oxygen=_illustrative_po2(position[0], extent),
+            mhc1=0.45 if lineage == "cancer" else 1.0))
     return cells
 
 
@@ -81,6 +102,37 @@ def main() -> int:
     path = os.path.join(HERE, "coloured_by_age_2k_cells.usdc")
     if os.path.exists(path): os.remove(path)
     write_cells(path, cells, colour_by="bio:cell:age", colour_range=(lo, hi))
+    made.append(path)
+
+    # 4. All three carriers on one stage (0.4.0): the hypoxic cells, the
+    #    two capillaries that explain them, and the oxygen field they sit
+    #    in. Separate files would leave a consumer to re-register them,
+    #    which is the whole reason the carriers were added.
+    extent = 660.0
+    cells = _cells(rng, 1_200, extent)
+    vessels = [
+        dict(id=i, type="capillary",
+             start=(x, -extent / 2, 0.0), end=(x, extent / 2, 0.0),
+             # ILLUSTRATIVE, like the cell values: a capillary lumen is
+             # 60-100 mmHg, red cells run at 0.5-1 mm/s, and the Krogh
+             # radius of 50 um is the usual textbook figure.
+             oxygen=95.0, flow=0.6, exchange_radius=50.0, diameter=8.0)
+        for i, x in enumerate((-extent / 2, extent / 2))]
+    nx, ny, nz = 12, 4, 4
+    grid = np.zeros((nx, ny, nz), dtype="float32")
+    for i in range(nx):
+        # distance from the nearer of the two margin vessels
+        x = -extent / 2 + (i + 0.5) * extent / nx
+        depth = min(abs(x + extent / 2), abs(x - extent / 2))
+        grid[i, :, :] = 95.0 * np.exp(-depth / 150.0)
+    fields = [dict(name="oxygen", values=grid, units="mmHg",
+                   origin=(-extent / 2 + extent / nx / 2,
+                           -extent / 2 + extent / ny / 2,
+                           -extent / 2 + extent / nz / 2),
+                   spacing=(extent / nx, extent / ny, extent / nz))]
+    path = os.path.join(HERE, "vessels_and_field_1k_cells.usdc")
+    if os.path.exists(path): os.remove(path)
+    write_cells(path, cells, vessels=vessels, fields=fields)
     made.append(path)
 
     worst = 0

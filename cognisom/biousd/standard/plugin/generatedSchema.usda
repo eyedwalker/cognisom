@@ -5,7 +5,7 @@
 
 class "BioCellAPI" (
     customData = {
-        string userDocBrief = "A population of biological cells carried by a PointInstancer (Bio-USD 0.2.0)."
+        string userDocBrief = "A population of biological cells carried by a PointInstancer (Bio-USD 0.4.0)."
     }
 )
 {
@@ -27,9 +27,21 @@ class "BioCellAPI" (
         }
         interpolation = "varying"
     )
+    float[] primvars:bio:cell:mhc1 (
+        customData = {
+            string userDocBrief = "Surface MHC class I relative to this cell type's unperturbed level (1.0 = unperturbed, 0.0 = none on the surface)."
+        }
+        interpolation = "varying"
+    )
     token[] primvars:bio:cell:ontologyTerm (
         customData = {
             string userDocBrief = "Cell Ontology (CL) or NCI Thesaurus (NCIT) CURIE naming the cell's identity; empty when not asserted."
+        }
+        interpolation = "varying"
+    )
+    float[] primvars:bio:cell:oxygen (
+        customData = {
+            string userDocBrief = "Partial pressure of oxygen at the cell."
         }
         interpolation = "varying"
     )
@@ -52,6 +64,84 @@ class "BioCellAPI" (
             string userDocBrief = "Volume relative to the type's resting volume (1.0 = resting)."
         }
         interpolation = "varying"
+    )
+}
+
+class "BioVesselAPI" (
+    customData = {
+        string userDocBrief = "A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.4.0)."
+    }
+)
+{
+    float[] primvars:bio:vessel:exchangeRadius (
+        customData = {
+            string userDocBrief = "Krogh radius: the radial distance over which this vessel supplies tissue."
+        }
+        interpolation = "uniform"
+    )
+    float[] primvars:bio:vessel:flow (
+        customData = {
+            string userDocBrief = "Centreline flow velocity."
+        }
+        interpolation = "uniform"
+    )
+    int[] primvars:bio:vessel:id (
+        customData = {
+            string userDocBrief = "Stable identifier, unique within the carrier."
+        }
+        interpolation = "uniform"
+    )
+    float[] primvars:bio:vessel:oxygen (
+        customData = {
+            string userDocBrief = "Partial pressure of oxygen IN THE LUMEN -- the value the vessel supplies to the tissue, not what the tissue around it has reached."
+        }
+        interpolation = "uniform"
+    )
+    token[] primvars:bio:vessel:type (
+        allowedTokens = ["capillary", "arteriole", "venule", "sinusoid", "lymphatic"]
+        customData = {
+            string userDocBrief = "Vessel lineage."
+        }
+        interpolation = "uniform"
+    )
+}
+
+class "BioFieldAPI" (
+    customData = {
+        string userDocBrief = "A sampled scalar field (Bio-USD 0.4.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values."
+    }
+)
+{
+    int3 bio:field:gridSize (
+        customData = {
+            string userDocBrief = "Voxel counts (nx, ny, nz)."
+        }
+    )
+    token bio:field:name (
+        customData = {
+            string userDocBrief = "What the field is a concentration of: a solute, a gas or a signal."
+        }
+    )
+    float3 bio:field:origin (
+        customData = {
+            string userDocBrief = "THE CENTRE of voxel (0, 0, 0), in the stage's own coordinates."
+        }
+    )
+    float3 bio:field:spacing (
+        customData = {
+            string userDocBrief = "Voxel pitch along each axis."
+        }
+    )
+    token bio:field:units (
+        allowedTokens = ["mmHg", "mM", "uM", "nM", "pM", "ng/mL", "dimensionless"]
+        customData = {
+            string userDocBrief = "Unit of every value."
+        }
+    )
+    float[] bio:field:values (
+        customData = {
+            string userDocBrief = "The samples, X FASTEST: index = i + nx*(j + ny*k)."
+        }
     )
 }
 

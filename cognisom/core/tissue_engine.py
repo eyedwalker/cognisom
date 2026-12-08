@@ -884,7 +884,15 @@ class TissueSimulationEngine:
             # says so at length -- it is here because the column had
             # consumers and no producer, not because anyone measured it.
             types = self._backend.to_numpy(ca.cell_types[:n_real])
-            state[:, 6] = antigen_presentation.surface_level(
+            # _from_field, because state[:, 0] is the diffusion field's
+            # normalised oxygen (0.21 == arterial 100 mmHg) and the
+            # measured curve is in fractions of an atmosphere. Passing
+            # the field value straight in -- which this did until
+            # 2026-12-08 -- put the 6.2 mmHg half-point at 3.9 mmHg and
+            # so understated hypoxic MHC-I loss. The existing tests did
+            # not catch it because they check that the column is bounded
+            # and rises with oxygen, and a scale error preserves both.
+            state[:, 6] = antigen_presentation.surface_level_from_field(
                 state[:, 0], types)
 
             full = self._backend.to_numpy(ca.state)

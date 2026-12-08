@@ -39,7 +39,11 @@ def _cells(n=40, seed=0):
     return [dict(position=tuple(map(float, p)), cell_id=i,
                  cell_type="cancer" if i % 2 else "immune",
                  ontology_term="NCIT:C2919" if i % 2 else "CL:0000625",
-                 phase="S", age=float(i), alive=True, volume=1.0, scale_um=10.0)
+                 phase="S", age=float(i), alive=True, volume=1.0, scale_um=10.0,
+                 # 0.3.0: a complete stage carries these, so a test
+                 # asserting an exact finding list is not reading
+                 # two primvar.optional warnings about them.
+                 oxygen=40.0 + i, mhc1=1.0 - 0.01 * i)
             for i, p in enumerate(rng.uniform(-30, 30, (n, 3)))]
 
 
@@ -92,7 +96,8 @@ def test_one_version_everywhere():
     assert f"Bio-USD {VERSION}" in (PKG / "schema.usda").read_text()
     assert f"(Bio-USD {VERSION})" in (PKG / "plugin" / "generatedSchema.usda").read_text()
     for name in ("minimal_200_cells.usda", "tissue_slab_10k_cells.usdc",
-                 "coloured_by_age_2k_cells.usdc"):
+                 "coloured_by_age_2k_cells.usdc",
+                 "vessels_and_field_1k_cells.usdc"):
         assert biousd.read_stage(str(PKG / "examples" / name)).layer_data["bio:version"] == VERSION
 
 
@@ -105,7 +110,7 @@ def test_the_spec_names_every_primvar_and_only_those():
     spec = (PKG / "SPEC.md").read_text()
     for primvar in CELL_PRIMVARS:
         assert f"`{primvar.name}`" in spec
-    found = set(re.findall(r"`(bio:cell:[A-Za-z]+)`", spec))
+    found = set(re.findall(r"`(bio:cell:[A-Za-z0-9]+)`", spec))
     assert found == {p.name for p in CELL_PRIMVARS}
 
 
@@ -203,7 +208,8 @@ def test_the_command_line_entry_exits_by_status(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["minimal_200_cells.usda", "tissue_slab_10k_cells.usdc",
-                                  "coloured_by_age_2k_cells.usdc"])
+                                  "coloured_by_age_2k_cells.usdc",
+                                  "vessels_and_field_1k_cells.usdc"])
 def test_each_example_conforms_and_is_small(name):
     path = PKG / "examples" / name
     assert path.exists(), f"{name} missing; run make_examples"
@@ -241,7 +247,11 @@ def test_the_readme_example_conforms(tmp_path):
 def test_cognisoms_writer_authors_exactly_the_vocabulary():
     """The two drifted by one attribute each way before; this pins them."""
     source = (REPO / "cognisom" / "biousd" / "usd_writer.py").read_text()
-    authored = set(re.findall(r'primvar\("(bio:cell:[A-Za-z]+)"', source))
+    # [A-Za-z0-9]: bio:cell:mhc1 carries a digit, and the old
+    # character class silently captured nothing for it, which turns a
+    # missing primvar into a confusing symmetric-difference message
+    # rather than a clear one.
+    authored = set(re.findall(r'primvar\("(bio:cell:[A-Za-z0-9]+)"', source))
     assert authored == {p.name for p in CELL_PRIMVARS}, authored ^ {p.name for p in CELL_PRIMVARS}
 
 

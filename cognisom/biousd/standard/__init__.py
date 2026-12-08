@@ -48,8 +48,11 @@ import os as _os
 
 from .vocabulary import (  # noqa: F401
     API_SCHEMA, CARRIER, CELL_PHASES, CELL_PRIMVARS, CELL_TYPES, CURIE_PREFIXES,
-    LAYER_DATA, LIBRARY_NAME, METERS_PER_UNIT, REQUIRED_PRIMVARS, VALIDATOR_CODES,
-    VERSION, Primvar, iri_for, is_curie, render_spec_markdown)
+    FIELD_API_SCHEMA, FIELD_ATTRS, FIELD_CARRIER, FIELD_UNITS, LAYER_DATA,
+    LIBRARY_NAME, METERS_PER_UNIT, REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS,
+    REQUIRED_VESSEL_PRIMVARS, VALIDATOR_CODES, VERSION, VESSEL_API_SCHEMA,
+    VESSEL_CARRIER, VESSEL_PRIMVARS, VESSEL_TYPES, Attr, Primvar, iri_for,
+    is_curie, render_spec_markdown)
 
 # The submodules are imported here, eagerly, and the public functions bound
 # AFTER them on purpose. Importing a submodule sets an attribute of the
@@ -66,7 +69,11 @@ from . import validators as _validators_module      # noqa: E402
 from . import check as _check_module                # noqa: E402
 
 write_cells = _write_module.write_cells
+write_vessels = _write_module.write_vessels
+write_field = _write_module.write_field
 read_cells = _read_module.read_cells
+read_vessels = _read_module.read_vasculature
+read_field = _read_module.read_field
 read_stage = _read_module.read_stage
 validate = _validate_module.validate
 validate_stage = _validate_module.validate_stage
@@ -74,6 +81,8 @@ plugin_path = _api_schema_module.plugin_path
 register_schema = _api_schema_module.register_schema
 schema_is_known = _api_schema_module.schema_is_known
 apply_api = _api_schema_module.apply_api
+apply_vessel_api = _api_schema_module.apply_vessel_api
+apply_field_api = _api_schema_module.apply_field_api
 write_claims = _profiles_module.write_claims
 check_claims = _profiles_module.check_claims
 register_validators = _validators_module.register_validators
@@ -98,5 +107,11 @@ __all__ = [
     "render_spec_markdown", "write_cells", "read_cells", "read_stage", "validate",
     "validate_stage", "plugin_path", "register_schema", "schema_is_known",
     "schema_registered", "apply_api", "write_claims", "check_claims",
+    # 0.4.0 carriers
+    "VESSEL_PRIMVARS", "VESSEL_TYPES", "VESSEL_CARRIER", "VESSEL_API_SCHEMA",
+    "REQUIRED_VESSEL_PRIMVARS", "FIELD_ATTRS", "FIELD_UNITS", "FIELD_CARRIER",
+    "FIELD_API_SCHEMA", "REQUIRED_FIELD_ATTRS", "Attr",
+    "write_vessels", "write_field", "read_vessels", "read_field",
+    "apply_vessel_api", "apply_field_api",
     "register_validators", "advertise_validators", "check_file",
 ]
