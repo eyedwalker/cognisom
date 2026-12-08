@@ -272,7 +272,11 @@ def test_an_engine_cell_state_reaches_the_stage(tmp_path):
         cells.append(cell)
 
     o2, result = _authored(tmp_path, cells, "bio:cell:oxygen")
-    assert o2 is not None and not result.state_absent
+    assert o2 is not None
+    # Named, not "state_absent is empty": a later version may add an
+    # optional column this test does not feed, and that must not read
+    # as oxygen having gone missing.
+    assert {"bio:cell:oxygen", "bio:cell:mhc1"}.isdisjoint(result.state_absent)
     assert o2.min() == pytest.approx(0.3, abs=0.05)
     assert o2.max() == pytest.approx(95.0, abs=0.05)
 
@@ -296,7 +300,7 @@ def test_a_biocell_carries_oxygen_nested_under_metabolic(tmp_path):
     got, result = _authored(tmp_path, cells, "bio:cell:oxygen")
     assert got is not None, "the nested shape was not reached"
     assert got == pytest.approx([5.0, 50.0], abs=0.01)
-    assert not result.state_absent
+    assert {"bio:cell:oxygen", "bio:cell:mhc1"}.isdisjoint(result.state_absent)
 
 
 def test_the_surface_level_wins_over_the_clonal_one(tmp_path):

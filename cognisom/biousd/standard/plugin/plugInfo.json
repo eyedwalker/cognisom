@@ -5,7 +5,7 @@
                 "Profiles": {
                     "Capabilities": {
                         "biousd": {
-                            "docstring": "Bio-USD: a population of biological cells carried as a UsdGeom.PointInstancer whose varying bio:cell:* primvars are per-instance biology (Bio-USD 0.4.x).",
+                            "docstring": "Bio-USD: a population of biological cells carried as a UsdGeom.PointInstancer whose varying bio:cell:* primvars are per-instance biology (Bio-USD 0.5.x).",
                             "name": "Bio-USD",
                             "predecessors": [
                                 "usd"

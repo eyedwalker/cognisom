@@ -1,6 +1,6 @@
 #usda 1.0
 (
-    "Bio-USD 0.4.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
+    "Bio-USD 0.5.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
     subLayers = [
         @usd/schema.usda@
     ]
@@ -18,7 +18,7 @@ over "GLOBAL" (
 
 class "BioCellAPI" (
     inherits = </APISchemaBase>
-    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.4.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
+    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.5.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["PointInstancer"]
@@ -66,12 +66,20 @@ class "BioCellAPI" (
         doc = """Surface MHC class I relative to this cell type's unperturbed level (1.0 = unperturbed, 0.0 = none on the surface). The SURFACE level, not the transcript: under hypoxia the two move in OPPOSITE directions -- class I mRNA rises while the protein is degraded -- so only the surface says what a cytotoxic T cell can see. Absent, not 1.0, when unmodelled. Minimum 0. Optional; when present it must have this type and one value per instance."""
         interpolation = "varying"
     )
+    token[] primvars:bio:cell:peptide (
+        doc = """The peptide whose presentation this cell is reported for, as a bare amino-acid sequence in one-letter code. The empty token means this cell presents none of it -- which is a measurement, not missing data, because a cell without the variant cannot display the neoantigen. A stage may report only one peptide per population; to carry several, author one population per peptide. Optional; when present it must have this type and one value per instance."""
+        interpolation = "varying"
+    )
+    float[] primvars:bio:cell:peptideOccupancy (
+        doc = """Share of this cell's surface MHC class I carrying the peptide named in bio:cell:peptide (1.0 = every molecule, 0.0 = none). Together with bio:cell:mhc1 this is what a T cell specific for that peptide can actually see: the two multiply, so a cell may be invisible either by losing class I from its surface or by loading little of this peptide onto what remains, and the pair distinguishes those. Absent, not 1.0, when unmodelled. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "varying"
+    )
 }
 
 
 class "BioVesselAPI" (
     inherits = </APISchemaBase>
-    doc = """A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.4.0). `points` and `curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER in micrometres; the properties here are per-vessel, interpolation 'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for conformance: primvars:bio:vessel:id, primvars:bio:vessel:type. Generated from vocabulary.py; do not edit."""
+    doc = """A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.5.0). `points` and `curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER in micrometres; the properties here are per-vessel, interpolation 'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for conformance: primvars:bio:vessel:id, primvars:bio:vessel:type. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["BasisCurves"]
@@ -107,7 +115,7 @@ class "BioVesselAPI" (
 
 class "BioFieldAPI" (
     inherits = </APISchemaBase>
-    doc = """A sampled scalar field (Bio-USD 0.4.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values. `bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and `bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and not a renderable volume; a consumer that wants to render it resamples it. Required for conformance: bio:field:name, bio:field:units, bio:field:gridSize, bio:field:origin, bio:field:spacing, bio:field:values. Generated from vocabulary.py; do not edit."""
+    doc = """A sampled scalar field (Bio-USD 0.5.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values. `bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and `bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and not a renderable volume; a consumer that wants to render it resamples it. Required for conformance: bio:field:name, bio:field:units, bio:field:gridSize, bio:field:origin, bio:field:spacing, bio:field:values. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["Scope"]

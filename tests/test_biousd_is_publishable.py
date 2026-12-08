@@ -40,10 +40,15 @@ def _cells(n=40, seed=0):
                  cell_type="cancer" if i % 2 else "immune",
                  ontology_term="NCIT:C2919" if i % 2 else "CL:0000625",
                  phase="S", age=float(i), alive=True, volume=1.0, scale_um=10.0,
-                 # 0.3.0: a complete stage carries these, so a test
-                 # asserting an exact finding list is not reading
-                 # two primvar.optional warnings about them.
-                 oxygen=40.0 + i, mhc1=1.0 - 0.01 * i)
+                 # A complete stage carries the optional state primvars
+                 # too, so a test asserting an exact finding list is
+                 # reading its own subject and not primvar.optional
+                 # warnings about them. Only the cancer cells name the
+                 # peptide: an immune cell cannot display it, and the
+                 # empty token says so.
+                 oxygen=40.0 + i, mhc1=1.0 - 0.01 * i,
+                 peptide="YLVSCKITV" if i % 2 else "",
+                 peptide_occupancy=0.8 if i % 2 else 0.0)
             for i, p in enumerate(rng.uniform(-30, 30, (n, 3)))]
 
 

@@ -36,10 +36,11 @@ EXAMPLE = PKG / "examples" / "minimal_200_cells.usda"
 def _cells(n=20, terms=True):
     rng = np.random.default_rng(1)
     return [dict(position=tuple(map(float, p)), cell_id=i, cell_type="cancer",
-                 # 0.3.0 state, so the exact finding lists in this
-                 # file stay about what each test is examining
-                 # rather than about two absent optional primvars.
+                 # The optional state primvars, so the exact finding
+                 # lists in this file stay about what each test is
+                 # examining rather than about absent optional ones.
                  oxygen=40.0, mhc1=0.8,
+                 peptide="YLVSCKITV", peptide_occupancy=0.8,
                  ontology_term="NCIT:C2919" if terms else "", scale_um=10.0)
             for i, p in enumerate(rng.uniform(-30, 30, (n, 3)))]
 

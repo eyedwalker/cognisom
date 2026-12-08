@@ -57,8 +57,12 @@ two peptides are otherwise interchangeable -- and that is what makes A1
 readable as an affinity effect rather than a peptide-identity effect.
 Neither is external validation, and neither is counted among this
 engine's validated mechanisms, which remain two mechanisms across four
-tests. The occupancy model's magnitude is an ESTIMATE; its direction is
-sourced (Wells 2020, PMID 33038342).
+tests. The occupancy model's magnitude was an ESTIMATE when these runs
+were made; Phase 3 (``occupancy_calibrated_against_tesla``, 2026-12-08)
+confirmed its direction against the TESLA labels and bounded the
+magnitude above at 100 nM, leaving it a BOUNDED choice rather than a
+fitted value. Nothing below is restated on that basis: these arms were
+run at 50 nM and stay as recorded.
 
 WHAT IT BUYS. With coverage computable from a real callset (Phase 1)
 and affinity now acting on the outcome, a simulated target ranking
@@ -194,12 +198,20 @@ def affinity_verdict(
 # target on the same cells clears the tumour.
 #
 # The honest reading: this is the engine's ranking now responding to
-# affinity, at a magnitude set by an ESTIMATE. It is a wiring-and-sign
-# result, like the coverage experiment before it, and it is NOT counted
-# among the two externally validated mechanisms. The TESLA table
-# (608 peptides with measured affinity and measured T-cell recognition,
-# free in the Cell supplement) is the external test that could
-# discipline the magnitude; see Phase 3.
+# affinity, at a magnitude that was an ESTIMATE when these arms ran. It
+# is a wiring-and-sign result, like the coverage experiment before it,
+# and it is NOT counted among the two externally validated mechanisms.
+#
+# PHASE 3 IS DONE (occupancy_calibrated_against_tesla, 2026-12-08) and
+# it disciplined the magnitude in one direction only: the affinity
+# dependence beats a constant rate on 608 TESLA pairs (2dlogL = 21.0,
+# 1 df) and the concentration is bounded above at 100 nM, but the
+# likelihood keeps rising as it falls, so there is no lower bound and no
+# point estimate. It also RETIRED the recipe this file implied: a
+# ranking metric cannot see the parameter at all, since occupancy is
+# monotone in affinity for every value of it. The count of externally
+# validated mechanisms is unchanged at two across four tests -- a
+# bounded parameter is not a validated mechanism.
 
 RESULTS_FILE = "results/affinity_changes_the_outcome_2026_11_27.json"
 

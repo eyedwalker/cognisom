@@ -401,7 +401,11 @@ def test_one_stage_carries_cells_vessels_and_a_field(tmp_path):
     cells = [dict(position=(float(i) * 11.0, 0.0, 0.0), cell_id=i,
                   cell_type="cancer", ontology_term="NCIT:C2919",
                   phase="S", age=1.0, alive=True, volume=1.0,
-                  scale_um=11.0, oxygen=90.0 - i, mhc1=0.45)
+                  scale_um=11.0, oxygen=90.0 - i, mhc1=0.45,
+                  # The optional state primvars are all fed, so the
+                  # exact finding list below stays about the three
+                  # carriers this test is examining.
+                  peptide="YLVSCKITV", peptide_occupancy=0.8)
              for i in range(20)]
     fields = [dict(name="oxygen", values=_grid(), units="mmHg",
                    origin=(5.5, 5.5, 5.5), spacing=(11.0, 11.0, 11.0))]

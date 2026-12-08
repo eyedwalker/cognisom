@@ -189,6 +189,30 @@ def write_cells(path: str, cells: Iterable[Any], *,
             values_by_name[name] = Vt.FloatArray.FromNumpy(np.array(
                 [max(0.0, float(v)) for v in got], dtype="float32"))
 
+    # Occupancy is a fraction of what bio:cell:mhc1 reports, so it is
+    # clamped to [0, 1] rather than only floored: a value above 1 would
+    # claim more of a peptide than the cell has class I to carry it.
+    occ = [_get(c, "peptide_occupancy", None) for c in cells]
+    if cells and all(v is not None for v in occ):
+        values_by_name["bio:cell:peptideOccupancy"] = (
+            Vt.FloatArray.FromNumpy(np.array(
+                [min(1.0, max(0.0, float(v))) for v in occ],
+                dtype="float32")))
+
+    # The peptide is a free token, NOT drawn from a closed set, so it
+    # does not go through _token(). The empty string is authored rather
+    # than skipped: "this cell presents none of that peptide" is a
+    # measurement about a cell that lacks the variant, and is exactly
+    # the thing a viewer needs in order to draw the carriers apart from
+    # the rest. Only an attribute that is absent on the object means
+    # unmodelled -- hence the `is not None` test rather than a
+    # truthiness test, which would have thrown the empty tokens away
+    # and silently turned a measured zero into missing data.
+    peptides = [_get(c, "peptide", None) for c in cells]
+    if cells and all(p is not None for p in peptides):
+        values_by_name["bio:cell:peptide"] = Vt.TokenArray(
+            [str(p).strip().upper() for p in peptides])
+
     for primvar in CELL_PRIMVARS:
         if primvar.name not in values_by_name:
             continue            # optional and not carried; see above
