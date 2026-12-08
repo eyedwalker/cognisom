@@ -346,38 +346,20 @@ with tab_board:
 
                 if st.session_state.get("mad_pmhc_structure"):
                     import streamlit.components.v1 as components
-                    s = st.session_state["mad_pmhc_structure"]
-                    n = st.session_state.get("mad_pmhc_neo", neo)
-                    pdb_esc = s.pdb_text.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
-                    pc = s.peptide_chain_id
-                    mp = n.mutation_position_in_peptide
 
-                    html = f"""
-                    <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
-                    <div id="mad-pmhc" style="width:100%;height:400px;border-radius:12px;
-                         overflow:hidden;border:1px solid rgba(128,128,128,0.2);background:#0a0a2e;"></div>
-                    <script>
-                    (function(){{
-                        var v=$3Dmol.createViewer("mad-pmhc",{{backgroundColor:"0x0a0a2e"}});
-                        v.addModel(`{pdb_esc}`,"pdb");
-                        v.setStyle({{chain:"A"}},{{cartoon:{{color:"0xcccccc",opacity:0.5}}}});
-                        v.addSurface($3Dmol.SurfaceType.VDW,{{opacity:0.12,color:"0xdddddd"}},{{chain:"A"}});
-                        v.setStyle({{chain:"B"}},{{cartoon:{{color:"0x6366f1",opacity:0.25}}}});
-                        v.setStyle({{chain:"{pc}"}},{{stick:{{radius:0.25,colorscheme:"Jmol"}},sphere:{{radius:0.5,colorscheme:"Jmol"}}}});
-                        v.addStyle({{chain:"{pc}",resi:{mp+1}}},{{sphere:{{radius:0.8,color:"0xff4444"}}}});
-                        "DEFGHIJKLMNOPQRSTUVWXYZ".split("").forEach(function(c){{v.setStyle({{chain:c}},{{cartoon:{{color:"0x333333",opacity:0.1}}}});}});
-                        v.zoomTo({{chain:"{pc}"}},600);
-                        v.spin("y",0.3);
-                        v.render();
-                    }})();
-                    </script>
-                    """
-                    components.html(html, height=420)
-                    st.caption(
-                        f"Structure: {s.method} | "
-                        f"Template: {s.template_pdb_id or 'predicted'} | "
-                        f"Peptide chain: {pc}"
-                    )
+                    from cognisom.visualization import pmhc_viewer
+
+                    s = st.session_state["mad_pmhc_structure"]
+                    # One viewer, one set of claims. This page used to
+                    # caption the template's own peptide chain as the
+                    # neoantigen and mark a mutation on it.
+                    level, text = pmhc_viewer.banner(s)
+                    (st.warning if level == "warning" else st.info)(text)
+                    components.html(
+                        pmhc_viewer.viewer_html(s, element_id="mad-pmhc",
+                                                height=400),
+                        height=420)
+                    st.caption(pmhc_viewer.caption(s))
 
         # Limitations
         with st.expander("Limitations & Disclaimers"):

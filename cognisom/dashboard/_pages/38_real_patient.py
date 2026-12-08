@@ -772,48 +772,33 @@ with tab_monitor:
                                                 _struct = _tsb.build(_neo)
 
                                                 import streamlit.components.v1 as components
-                                                _pdb = _struct.pdb_text.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
-                                                _pc = _struct.peptide_chain_id
-                                                _mp = _neo.mutation_position_in_peptide
 
-                                                _viewer = f"""
-                                                <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
-                                                <div id="target-pmhc" style="width:100%;height:450px;border-radius:12px;
-                                                     overflow:hidden;border:1px solid rgba(128,128,128,0.2);background:#0a0a2e;"></div>
-                                                <script>
-                                                (function(){{
-                                                    var v=$3Dmol.createViewer("target-pmhc",{{backgroundColor:"0x0a0a2e"}});
-                                                    v.addModel(`{_pdb}`,"pdb");
-                                                    v.setStyle({{chain:"A"}},{{cartoon:{{color:"0xcccccc",opacity:0.5}}}});
-                                                    v.addSurface($3Dmol.SurfaceType.VDW,{{opacity:0.12,color:"0xdddddd"}},{{chain:"A"}});
-                                                    v.setStyle({{chain:"B"}},{{cartoon:{{color:"0x6366f1",opacity:0.25}}}});
-                                                    v.setStyle({{chain:"{_pc}"}},{{stick:{{radius:0.25,colorscheme:"Jmol"}},sphere:{{radius:0.5,colorscheme:"Jmol"}}}});
-                                                    v.addStyle({{chain:"{_pc}",resi:{_mp+1}}},{{sphere:{{radius:0.8,color:"0xff4444"}}}});
-                                                    "DEFGHIJKLMNOPQRSTUVWXYZ".split("").forEach(function(c){{v.setStyle({{chain:c}},{{cartoon:{{color:"0x333",opacity:0.1}}}});}});
-                                                    v.zoomTo({{chain:"{_pc}"}},600);
-                                                    v.spin("y",0.3);
-                                                    v.render();
-                                                }})();
-                                                </script>
-                                                """
-                                                components.html(_viewer, height=470)
+                                                from cognisom.visualization import (
+                                                    pmhc_viewer)
 
-                                                _method = {
-                                                    "rcsb_template": f"RCSB PDB ({_struct.template_pdb_id})",
-                                                    "alphafold2_multimer": "AlphaFold2-Multimer",
-                                                    "peptide_only": "Extended peptide",
-                                                }.get(_struct.method, _struct.method)
+                                                # The viewer says whose
+                                                # peptide the groove holds;
+                                                # this page used to call it
+                                                # the neoantigen whatever
+                                                # the coordinates were.
+                                                _lvl, _txt = pmhc_viewer.banner(_struct)
+                                                (st.warning if _lvl == "warning"
+                                                 else st.info)(_txt)
+                                                components.html(
+                                                    pmhc_viewer.viewer_html(
+                                                        _struct,
+                                                        element_id="target-pmhc",
+                                                        height=450),
+                                                    height=470)
 
                                                 c1, c2, c3, c4 = st.columns(4)
                                                 c1.metric("Peptide", _neo.peptide)
                                                 c2.metric("HLA", _neo.best_hla_allele)
                                                 c3.metric("IC50", f"{_neo.binding_affinity_nm:.1f} nM")
-                                                c4.metric("Structure", _method)
+                                                c4.metric("Structure",
+                                                          pmhc_viewer.source_label(_struct))
 
-                                                st.caption(
-                                                    f"Gray surface: MHC groove | Purple: b2m | "
-                                                    f"Colored atoms: neoantigen peptide | Red: mutation site"
-                                                )
+                                                st.caption(pmhc_viewer.caption(_struct))
                                             except Exception as e:
                                                 st.warning(f"3D visualization unavailable: {e}")
 
