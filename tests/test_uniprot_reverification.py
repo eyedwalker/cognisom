@@ -44,10 +44,31 @@ free, because ``FIELDS`` now requests ``gene_names``.
 says nothing about whether a stored value still matches its record, so it
 must not produce the verdict that a real drift produces. This file draws that
 line more finely than ``test_bionumbers_curation`` does, which catches every
-``RequestException`` as a skip: here only a connection failure, a timeout or a
-5xx becomes a skip. **A 404 is a hard failure** -- a cited record that no
+``RequestException`` as a skip: here a connection failure, a timeout, a 5xx
+or a 429 becomes a skip. **A 404 is a hard failure** -- a cited record that no
 longer exists is exactly the finding a re-verification pass is for, and
 swallowing it as "unreachable" would hide the one thing worth being told.
+
+**A 429 belongs on the skip side, and leaving it off cost a red nightly.**
+On 2026-12-08 this file reported ``UniProt returned 429 for Q14242 ... a
+dead citation, not an outage`` -- a false finding. Being asked to slow down
+is the clearest case of a fault that is not about us, so it is now retried
+in ``fetch_record`` honouring ``Retry-After``, and skipped here only if the
+host is still throttling after that.
+
+The pace was raised too, but it is the smaller half of the fix and worth
+being precise about rather than overclaiming. MEASURED 2026-12-08: a single
+record takes a median 0.406 s and at worst 0.802 s to come back, so the
+sequential loop ran at about 2.2 requests a second even at the old
+``PAUSE = 0.05`` -- latency, not the pause, set the rate. Raising the pause
+therefore buys less than it looks like it does, and buys it against the
+clock: see ``LIVE_FETCH_BUDGET_S``.
+
+The rule itself is checked WITHOUT the network, by
+``test_a_host_that_will_not_answer_is_a_skip_not_a_finding`` and its
+counterpart below. That matters more than the fix: the misclassification
+survived because the only code that could see it ran nightly, behind the
+``network`` marker, where a wrong verdict looked like a real one.
 """
 from __future__ import annotations
 
@@ -62,17 +83,37 @@ from cognisom.library.parameters import (
     Provenance, get_parameter, iter_parameters,
 )
 from cognisom.library.uniprot_sourcing import (
-    SourcingRefused, diffusion_in_water_m2_s, mature_chain, sequence_mass_da,
+    THROTTLE_ATTEMPTS, THROTTLE_STATUS, SourcingRefused,
+    diffusion_in_water_m2_s, mature_chain, sequence_mass_da,
 )
 
 #: Host these tests reach, named in the skip so a skipped nightly says where
 #: it could not get to.
 HOST = "rest.uniprot.org"
 
-#: Seconds between record fetches. 123 records at this pace is under a
-#: minute, and UniProt's REST service is a public bulk endpoint, but there is
-#: no reason to ask for them as fast as the socket allows.
-PAUSE = 0.05
+#: Seconds between record fetches, on top of the measured 0.406 s median a
+#: fetch already costs. That puts the loop near 1.5 requests a second where
+#: 0.05 put it near 2.2 -- a real reduction, and a modest one, which is why
+#: the retry in ``fetch_record`` and not this number is what makes the
+#: nightly survive being throttled.
+#:
+#: Deliberately not larger. 123 records at 0.5 would add a full minute to a
+#: fetch whose own latency can already reach 99 s, and the budget below
+#: would then be protecting a pause rather than the work.
+PAUSE = 0.25
+
+#: Seconds allowed for the whole live fetch, overriding pytest.ini's 120.
+#:
+#: That default was never chosen for this file and 123 records do not fit
+#: inside it: 123 fetches at the measured worst-case 0.802 s is 99 s before
+#: any pause, and a throttled run may additionally wait out two
+#: ``Retry-After`` delays of up to ``THROTTLE_MAX_WAIT_S`` each. Leaving the
+#: default in place would mean the nightly's verdict depended on UniProt's
+#: latency that night -- trading a false "dead citation" for a false
+#: timeout, which is no better. Every test here shares one module-scoped
+#: fetch, so whichever runs first pays for it and all of them need the
+#: budget.
+LIVE_FETCH_BUDGET_S = 600
 
 #: The parameters a UniProt citation may appear on. A UniProt accession on
 #: anything else is a value sourced outside this adapter's remit, and the
@@ -432,10 +473,11 @@ def _fetch_all_or_skip(accessions) -> Dict[str, dict]:
     """Fetch every record once; skip only on a fault that is not about us.
 
     The distinction this draws is the point of the function. A connection
-    failure, a timeout or a 5xx is UniProt having a bad day and says nothing
-    about whether a stored value still matches its record, so it becomes a
-    skip that names the host. Everything else -- a 404 for a record we cite,
-    a response that will not parse -- is a finding, and findings fail.
+    failure, a timeout, a 5xx or a 429 is UniProt having a bad day -- or
+    being asked too fast -- and says nothing about whether a stored value
+    still matches its record, so it becomes a skip that names the host.
+    Everything else -- a 404 for a record we cite, a response that will not
+    parse -- is a finding, and findings fail.
     """
     import requests
     from cognisom.library.uniprot_sourcing import _session, fetch_record
@@ -454,6 +496,17 @@ def _fetch_all_or_skip(accessions) -> Dict[str, dict]:
                 f"contradicted by it.")
         except requests.exceptions.HTTPError as exc:
             status = getattr(exc.response, "status_code", 0)
+            if status == THROTTLE_STATUS:
+                # fetch_record already re-asked THROTTLE_ATTEMPTS times
+                # honouring Retry-After, so reaching here means the host is
+                # still throttling -- a statement about our rate, not about
+                # the record.
+                pytest.skip(
+                    f"{HOST} was still throttling ({status}) at {accession} "
+                    f"after {len(records)} of {len(accessions)} records and "
+                    f"{THROTTLE_ATTEMPTS} attempts. Being asked to slow down "
+                    f"is not a dead citation: these values are unverified by "
+                    f"this run, not contradicted by it.")
             if status >= 500:
                 pytest.skip(
                     f"{HOST} returned {status} for {accession}: a server "
@@ -469,12 +522,107 @@ def _fetch_all_or_skip(accessions) -> Dict[str, dict]:
     return records
 
 
+# ── the skip/fail rule, checked without the network ─────────────────────
+#
+# These run in the DEFAULT lane on purpose. The 429 misclassification
+# survived because _fetch_all_or_skip only ever executed nightly, behind
+# the `network` marker, where its wrong verdict was indistinguishable from
+# a right one. A rule that decides whether the library is believed should
+# not itself be checked once a day by the run it is judging.
+
+
+def _http_error(status: int):
+    """An HTTPError carrying a status, shaped like requests' own."""
+    import requests
+
+    response = requests.Response()
+    response.status_code = status
+    return requests.exceptions.HTTPError(
+        f"{status} for test", response=response)
+
+
+def _raising(monkeypatch, exc) -> None:
+    """Make every fetch inside _fetch_all_or_skip raise ``exc``."""
+    from cognisom.library import uniprot_sourcing
+
+    def boom(accession, session=None, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(uniprot_sourcing, "fetch_record", boom)
+    # PAUSE is slept after each record; nothing here gets that far, but a
+    # future edit should not make these tests take a minute.
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+
+
+@pytest.mark.parametrize("status", [THROTTLE_STATUS, 500, 502, 503])
+def test_a_host_that_will_not_answer_is_a_skip_not_a_finding(
+        monkeypatch, status):
+    """Throttling and server faults say nothing about a stored value.
+
+    429 is in this list because it was NOT, and the omission turned our
+    own request rate into the verdict "this citation is dead".
+    """
+    _raising(monkeypatch, _http_error(status))
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _fetch_all_or_skip(["Q14242"])
+    message = str(skipped.value)
+    assert HOST in message, (
+        "a skipped re-verification must name the host it could not use",
+        message)
+    assert "unverified" in message.lower(), (
+        "the skip must say the values are unchecked rather than wrong",
+        message)
+
+
+@pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
+def test_a_transport_failure_is_a_skip_not_a_finding(monkeypatch, exc_name):
+    import requests
+
+    _raising(monkeypatch, getattr(requests.exceptions, exc_name)("no route"))
+    with pytest.raises(pytest.skip.Exception):
+        _fetch_all_or_skip(["Q14242"])
+
+
+@pytest.mark.parametrize("status", [400, 404, 410])
+def test_a_record_that_no_longer_resolves_is_a_finding(monkeypatch, status):
+    """A cited accession that will not resolve is the point of this file.
+
+    This is the direction that must NOT become lenient while fixing the
+    other: a 404 for an accession the library cites as evidence is the one
+    result a re-verification pass exists to report.
+    """
+    _raising(monkeypatch, _http_error(status))
+    with pytest.raises(AssertionError) as found:
+        _fetch_all_or_skip(["Q14242"])
+    assert "Q14242" in str(found.value), (
+        "a finding must name the accession", str(found.value))
+
+
+def test_a_clean_fetch_returns_every_record(monkeypatch):
+    """The helper is not vacuously skipping.
+
+    Without this, every assertion above could be satisfied by a function
+    that skipped unconditionally -- which would retire the whole file
+    while leaving it green.
+    """
+    from cognisom.library import uniprot_sourcing
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        uniprot_sourcing, "fetch_record",
+        lambda accession, session=None, **kw: {"primaryAccession": accession})
+
+    records = _fetch_all_or_skip(["Q14242", "P01133"])
+    assert set(records) == {"Q14242", "P01133"}, records
+
+
 @pytest.fixture(scope="module")
 def live_records(claims) -> Dict[str, dict]:
     return _fetch_all_or_skip(claims.accessions)
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_every_cited_record_still_carries_a_sequence(claims, live_records):
     assert live_records, "nothing fetched"
     for accession, record in live_records.items():
@@ -487,6 +635,7 @@ def test_every_cited_record_still_carries_a_sequence(claims, live_records):
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_every_accession_still_names_the_gene_it_was_resolved_from(
         claims, live_records):
     """The check against the failure that matters most.
@@ -523,6 +672,7 @@ def test_every_accession_still_names_the_gene_it_was_resolved_from(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_every_stored_chain_description_still_matches_the_record(
         claims, live_records):
     """The anchor that covers all 123, including the 41 with no symbol.
@@ -554,6 +704,7 @@ def test_every_stored_chain_description_still_matches_the_record(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_the_chain_each_value_names_is_still_the_chain_the_code_picks(
         claims, live_records):
     """The span stored must still be the span the module would choose.
@@ -592,6 +743,7 @@ def test_the_chain_each_value_names_is_still_the_chain_the_code_picks(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_every_stored_length_recomputes_from_the_live_sequence(
         claims, live_records):
     checked = 0
@@ -614,6 +766,7 @@ def test_every_stored_length_recomputes_from_the_live_sequence(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_every_stored_mass_recomputes_from_the_live_sequence(
         claims, live_records):
     """The mass is a pure function of the span, so it recomputes exactly.
@@ -642,6 +795,7 @@ def test_every_stored_mass_recomputes_from_the_live_sequence(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_the_hand_curated_value_is_still_the_full_translation(
         claims, live_records):
     """Fas ligand: refused by the module, chosen by a human, still checked.
@@ -680,6 +834,7 @@ def test_the_hand_curated_value_is_still_the_full_translation(
 
 
 @pytest.mark.network
+@pytest.mark.timeout(LIVE_FETCH_BUDGET_S)
 def test_the_mass_and_the_length_are_still_one_molecule(claims, live_records):
     """Both come from one span, so the implied residue mass is bounded.
 

@@ -57,6 +57,44 @@ BASE_URL = "https://rest.uniprot.org/uniprotkb"
 FIELDS = ("accession,gene_names,protein_name,sequence,"
           "ft_chain,ft_signal,ft_propep")
 
+#: UniProt throttles a caller that asks too fast rather than refusing it. A
+#: 429 therefore says "ask again later" and makes NO claim about whether the
+#: record exists -- which is the whole difficulty, because a caller that
+#: cannot tell throttling from a missing record will read its own impatience
+#: as a dead citation. That is exactly what happened on the 2026-12-08
+#: nightly: 123 sequential fetches tripped a 429 and the re-verification
+#: pass reported a cited accession as no longer resolving.
+THROTTLE_STATUS = 429
+#: How many times a throttled fetch is re-asked before the 429 is raised.
+THROTTLE_ATTEMPTS = 3
+#: Used when the host throttles without saying for how long.
+THROTTLE_DEFAULT_WAIT_S = 2.0
+#: A ``Retry-After`` is the host's request, not an instruction we must obey
+#: without limit: honoured up to here, so a large or malformed value cannot
+#: park a nightly run for an hour.
+THROTTLE_MAX_WAIT_S = 60.0
+
+
+def _retry_after_seconds(
+    response, default: float = THROTTLE_DEFAULT_WAIT_S
+) -> float:
+    """How long the host asked us to wait, clamped to something sane.
+
+    ``Retry-After`` also permits an HTTP date. Parsing that buys nothing
+    here -- all we need is a delay -- so an unparseable header falls back to
+    the default rather than guessing at a calendar.
+    """
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After", "")
+    try:
+        wait = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    # NaN compares false against everything, so test it rather than letting
+    # it through min() where it would survive as the delay.
+    if wait != wait or wait < 0:
+        return default
+    return min(wait, THROTTLE_MAX_WAIT_S)
+
 #: Average residue masses in daltons. The free N- and C-termini add a water.
 #: These reproduce UniProt's own reported mass to within a dalton, which is
 #: the check in test_uniprot_sourcing.
@@ -118,16 +156,40 @@ def _session() -> requests.Session:
         "User-Agent": "Cognisom/1.0 (cognisom.com; research)",
         "Accept": "application/json",
     })
+    # DELIBERATELY no urllib3 Retry adapter here, though it is the obvious
+    # place for one. urllib3 raises RetryError once a status_forcelist is
+    # exhausted, which DISCARDS the status code -- and every caller of this
+    # session distinguishes a 429 from a 404 by that code. Retrying in
+    # fetch_record instead keeps the status legible to the caller.
     return s
 
 
-def fetch_record(accession: str, session: Optional[requests.Session] = None) -> dict:
-    """The UniProt record, with the features this module reads."""
+def fetch_record(accession: str, session: Optional[requests.Session] = None,
+                 attempts: int = THROTTLE_ATTEMPTS) -> dict:
+    """The UniProt record, with the features this module reads.
+
+    A 429 is re-asked rather than raised, honouring ``Retry-After``: being
+    throttled says nothing about whether the record exists. After
+    ``attempts`` refusals the ``HTTPError`` is raised WITH its status
+    intact, so a caller can still tell throttling from a dead citation --
+    see ``THROTTLE_STATUS`` for why that distinction is load-bearing.
+    """
     s = session or _session()
     url = f"{BASE_URL}/{accession}.json?fields={FIELDS}"
-    response = s.get(url, timeout=30)
-    response.raise_for_status()
-    return response.json()
+    attempts = max(1, attempts)
+    # The final pass always returns or raises, so the loop cannot fall out
+    # of the bottom.
+    for attempt in range(1, attempts + 1):
+        response = s.get(url, timeout=30)
+        if response.status_code != THROTTLE_STATUS or attempt == attempts:
+            response.raise_for_status()
+            return response.json()
+        wait = _retry_after_seconds(response)
+        log.warning(
+            "UniProt throttled %s (attempt %d of %d); waiting %.1fs",
+            accession, attempt, attempts, wait)
+        time.sleep(wait)
+    raise RuntimeError("unreachable: the fetch loop returns or raises")
 
 
 def _chains(record: dict) -> List[Tuple[int, int, str]]:

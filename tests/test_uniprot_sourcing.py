@@ -16,7 +16,9 @@ Everything here runs offline against fixture records shaped like UniProt's.
 from __future__ import annotations
 
 import pytest
+import requests
 
+from cognisom.library import uniprot_sourcing
 from cognisom.library.models import Cytokine, EntityType, Protein
 from cognisom.library.parameters import (
     Provenance, ParameterValue, get_parameter, set_parameter,
@@ -215,3 +217,136 @@ def test_the_mass_and_the_length_describe_the_same_molecule(entities):
         assert 90 < implied < 135, (
             f"{entity.name}: {mass.value} kDa over {length.value} aa implies "
             f"{implied:.0f} Da per residue, which is not a protein")
+
+
+# ── being throttled is not being refused ────────────────────────────────
+#
+# fetch_record re-asks on a 429 rather than raising, because its callers
+# decide whether to believe the library by looking at the status code. The
+# 2026-12-08 nightly is the case: 123 sequential fetches tripped a 429 and
+# the re-verification pass reported a live accession as a dead citation.
+# What these tests protect is that the retry does not DESTROY the status on
+# the way -- a urllib3 Retry adapter would have, by raising RetryError.
+
+
+class _FakeResponse:
+    """Enough of requests.Response for fetch_record's two branches."""
+
+    def __init__(self, status, payload=None, headers=None):
+        self.status_code = status
+        self.headers = headers or {}
+        self._payload = payload or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(
+                f"{self.status_code} for test", response=self)
+
+    def json(self):
+        return self._payload
+
+
+class _FakeSession:
+    """Hands out queued responses and counts how often it was asked."""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = 0
+
+    def get(self, url, timeout=None):
+        self.calls += 1
+        return self._responses.pop(0)
+
+
+@pytest.fixture
+def no_waiting(monkeypatch):
+    """Record the sleeps fetch_record asks for instead of taking them."""
+    waits = []
+    monkeypatch.setattr(uniprot_sourcing.time, "sleep", waits.append)
+    return waits
+
+
+def test_a_throttled_fetch_is_re_asked_and_then_succeeds(no_waiting):
+    session = _FakeSession([
+        _FakeResponse(uniprot_sourcing.THROTTLE_STATUS),
+        _FakeResponse(200, {"primaryAccession": "Q14242"}),
+    ])
+
+    record = uniprot_sourcing.fetch_record("Q14242", session)
+
+    assert record == {"primaryAccession": "Q14242"}
+    assert session.calls == 2, "the 429 was not re-asked"
+    assert no_waiting, "it retried without waiting at all"
+
+
+def test_a_host_that_keeps_throttling_raises_the_status_intact(no_waiting):
+    """The caller must still be able to see that this was a 429.
+
+    This is the assertion that a urllib3 Retry adapter would break: it
+    raises RetryError once the forcelist is exhausted, and every caller
+    that tells throttling from a dead citation reads the status code.
+    """
+    attempts = uniprot_sourcing.THROTTLE_ATTEMPTS
+    session = _FakeSession(
+        [_FakeResponse(uniprot_sourcing.THROTTLE_STATUS)] * attempts)
+
+    with pytest.raises(requests.exceptions.HTTPError) as raised:
+        uniprot_sourcing.fetch_record("Q14242", session)
+
+    assert raised.value.response.status_code == (
+        uniprot_sourcing.THROTTLE_STATUS)
+    assert session.calls == attempts, (
+        f"asked {session.calls} times, expected {attempts}")
+    assert len(no_waiting) == attempts - 1, (
+        "it should wait between attempts and not after the last")
+
+
+def test_a_dead_citation_is_not_retried(no_waiting):
+    """A 404 is the finding, so it must arrive at once and unchanged."""
+    session = _FakeSession([_FakeResponse(404)])
+
+    with pytest.raises(requests.exceptions.HTTPError) as raised:
+        uniprot_sourcing.fetch_record("Q14242", session)
+
+    assert raised.value.response.status_code == 404
+    assert session.calls == 1, "a 404 does not improve by asking again"
+    assert not no_waiting, "a 404 should cost no delay"
+
+
+def test_the_wait_honours_what_the_host_asked_for(no_waiting):
+    session = _FakeSession([
+        _FakeResponse(uniprot_sourcing.THROTTLE_STATUS,
+                      headers={"Retry-After": "7"}),
+        _FakeResponse(200, {"primaryAccession": "Q14242"}),
+    ])
+
+    uniprot_sourcing.fetch_record("Q14242", session)
+
+    assert no_waiting == [7.0], no_waiting
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("7", 7.0),
+    ("0", 0.0),
+    # An HTTP-date is legal and unparseable as a float; guessing at a
+    # calendar buys nothing when all we need is a delay.
+    ("Wed, 21 Oct 2026 07:28:00 GMT", uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S),
+    ("", uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S),
+    ("not-a-number", uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S),
+    ("-5", uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S),
+    ("nan", uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S),
+    # A Retry-After is a request, not an instruction: an hour-long one must
+    # not park a nightly run.
+    ("3600", uniprot_sourcing.THROTTLE_MAX_WAIT_S),
+])
+def test_a_retry_after_is_honoured_but_bounded(header, expected):
+    response = _FakeResponse(uniprot_sourcing.THROTTLE_STATUS,
+                             headers={"Retry-After": header})
+    assert uniprot_sourcing._retry_after_seconds(response) == expected
+
+
+def test_a_response_with_no_headers_still_waits():
+    """Nothing in the contract guarantees the header is present."""
+    assert uniprot_sourcing._retry_after_seconds(
+        _FakeResponse(uniprot_sourcing.THROTTLE_STATUS)
+    ) == uniprot_sourcing.THROTTLE_DEFAULT_WAIT_S
