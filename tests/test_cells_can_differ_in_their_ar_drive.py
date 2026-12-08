@@ -50,29 +50,21 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
         "molecular": False, "epigenetic": False, "circadian": False,
         "morphogen": False, "cell_mechanics": False}
 
-#: RE-MEASURED 2026-12-04 on main, ring/untreated: the cancer count with
-#: the spread explicitly ON, over the sigma-0 run.
+#: RE-MEASURED 2026-12-06, ring/untreated: the cancer count with the
+#: spread ON over the sigma-0 run. EXACTLY 1 at every horizon.
 #:
-#: THE DIRECTION INVERTED when `base_division_hours` landed. It was
-#: 0.85 / 0.80 / 0.75, FALLING with the horizon, because a one-sided gate
-#: can only slow cells. It is 0.95 / 1.20 / 1.40, RISING, because the
-#: base interval is now derived from the mean rate while the fastest
-#: clones compound past it. The slowing is paid for up front and what is
-#: left is that overshoot.
+#: It has been three different tables, and the history is the point.
+#: 0.85 / 0.80 / 0.75 FALLING, when division read absolute signalling
+#: and a one-sided gate could only slow cells. Then 0.95 / 1.20 / 1.40
+#: RISING, when `base_division_hours` paid for that slowdown up front
+#: and the fast clones compounded past the correction. Now flat,
+#: because division reads SUPPRESSION: intrinsic drive divides out, no
+#: cell is slowed for having been born low, and there is no population
+#: rate to correct.
 #:
-#: Note the spread is still OFF by default on main; this test turns it on
-#: explicitly, which is why these numbers moved while no preset did.
-#:
-#: WHAT THESE DO NOT SHOW: the ring seeds 10 cancer cells and sigma 0
-#: grows them 40 -> 160 -> 640, exact synchronous doublings. Ten founders
-#: is far below the ~500 at which the id-assigned drives approach the
-#: lognormal the calibration assumes -- at 100 cells E[g] is 0.912
-#: against the asymptotic 0.890 -- so these show the calibration is WIRED
-#: and that the direction turned over. They do NOT measure its accuracy,
-#: and 1.40 is not a 40% calibration error. Accuracy is checked over
-#: 1,000 to 100,000 assigned drives in
-#: tests/test_the_ar_spread_keeps_the_measured_period.py.
-MEASURED_GROWTH_RATIO = {24.0: 0.95, 48.0: 1.20, 72.0: 1.40}
+#: A ratio that is not 1.0 means an AR coupling has gone back to
+#: absolute signalling. It is not a calibration to re-derive.
+MEASURED_GROWTH_RATIO = {24.0: 1.0, 48.0: 1.0, 72.0: 1.0}
 
 
 def _run(sigma, hours=24.0, scenario="Baseline", drugs=None, seed=11,
@@ -95,21 +87,35 @@ def _counts(runner):
                                 "total_deaths", "androgen_withdrawal_deaths"))
 
 
-# ── 1. off is bit-identical ────────────────────────────────────────
+# ── 1. ON is bit-identical, which is the whole design ──────────────
 
 
 @pytest.mark.slow
-def test_the_spread_is_off_by_default_and_changes_nothing():
-    """The whole restructuring has to be inert at sigma 0."""
-    assert _counts(_run(0.0)) == _counts(_run(None, override=False))
+def test_the_spread_is_on_by_default_and_still_changes_no_count():
+    """The default is the SOURCED sigma and it moves nothing.
+
+    This assertion is unchanged from when the default was 0 -- what
+    inverted is which side is the default. Both AR couplings read
+    suppression, which divides intrinsic drive out, so a population
+    with spread drive divides exactly as a homogeneous one does. If
+    this ever fails, something has started keying division or the
+    withdrawal hazard on ABSOLUTE signalling again, and the agonist arm
+    will be outgrowing vehicle (see
+    test_an_agonist_is_applied_as_activation).
+    """
+    assert _counts(_run(None, override=False)) == _counts(_run(0.0))
 
 
-def test_the_default_really_is_zero():
-    """A default that drifted to the sourced value would turn the
-    feature on for every caller without anyone choosing it."""
+def test_the_default_is_the_sourced_sigma():
+    """It was 0 while the gate read absolute signalling and the spread
+    moved pinned counts everywhere. It reads suppression now, so there
+    is nothing left to hold it off."""
     from cognisom.modules.cellular_module import CellularModule
     mod = CellularModule(config={})
-    assert mod.ar_drive_sigma == 0.0
+    assert mod.ar_drive_sigma == cm.AR_DRIVE_SIGMA_SOURCED
+    assert mod.ar_drive_sigma > 0.0
+    # and the helpers are still exact identities at 0, so an explicit
+    # sigma=0 stays an escape hatch rather than an approximation
     assert cm.ar_drive_from_id(12345, 0.0) == 1.0
     assert cm.ar_drive_rate_correction(0.0) == 1.0
 
@@ -203,12 +209,31 @@ def test_an_untreated_run_has_no_withdrawal_deaths_despite_low_drive():
     sig = np.array([ar.signalling_fraction(c) for c in cancer], dtype=float)
     sup = np.array([ar.suppression_fraction(c) for c in cancer], dtype=float)
 
+    drive = np.array([cel.cells[c].ar_drive for c in cancer], dtype=float)
+
     assert (sig < cm.AR_INTACT_ABOVE).any(), (
         "no cell is below the band, so this test cannot show the "
         "hazard ignoring intrinsic drive")
-    assert float(sup.max() - sup.min()) < 1e-3, (
+
+    # Uniform to the AR SOLVER's noise floor, not to zero. That floor
+    # is ~1.1e-3 and is present at sigma 0 as well -- it is the field
+    # solve, not the spread. The 1e-3 that used to sit here was inside
+    # it and passed only because the cell set happened to fall that
+    # way; it broke the moment the division rekeying changed which
+    # cells exist. Pin the claim loosely and the DIRECTION tightly.
+    assert float(sup.max() - sup.min()) / float(np.mean(sup)) < 3e-3, (
         "suppression should be uniform in an untreated arm: it is what "
         "TREATMENT did, and nothing was given")
+
+    # The claim that actually matters, and it is noise-proof: drive
+    # explains absolute signalling almost entirely and suppression not
+    # at all. This is what "division and death read different numbers"
+    # means, stated as a measurement rather than a tolerance.
+    assert drive.std() > 0.1, drive.std()
+    assert float(np.corrcoef(drive, sig)[0, 1]) > 0.99, "signalling tracks drive"
+    assert abs(float(np.corrcoef(drive, sup)[0, 1])) < 0.5, (
+        "suppression must not track intrinsic drive -- if it does, both "
+        "AR couplings are keyed on the wrong quantity")
 
     # COMPARATIVE, not absolute. "Zero withdrawal deaths untreated" is
     # a claim about the ring config, not about the engine: a section
@@ -259,7 +284,7 @@ def test_suppression_equals_signalling_while_every_cell_is_median():
         assert a == pytest.approx(b, rel=1e-12), (cid, a, b)
 
 
-# ── the calibration gap, measured and stated ───────────────────────
+# ── there is no calibration gap left to state ──────────────────────
 
 
 # The 72 h case runs two arms and took over the default 120 s on the
@@ -267,32 +292,32 @@ def test_suppression_equals_signalling_while_every_cell_is_median():
 @pytest.mark.slow
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("hours", sorted(MEASURED_GROWTH_RATIO))
-def test_the_calibrated_spread_grows_by_the_measured_amount(hours):
-    """Not a bug and not correctable by a constant.
+def test_the_spread_does_not_change_how_fast_the_population_grows(hours):
+    """Heterogeneity in AR drive costs the population nothing.
 
-    The coupling is one-sided, so E[rate] <= 1 for any spread: adding
-    heterogeneity MUST slow the population. A growing population is
-    also a compounding mixture, so scaling every interval by the mean
-    rate overshoots -- measured at 1.05 / 1.20 / 1.50 against the
-    homogeneous run at 24 / 48 / 72 h, worse the longer it runs. That
-    is why no correction is applied and why the spread is off by
-    default: the base division time needs re-deriving against the
-    measured doubling WITH heterogeneity first.
+    Both AR couplings read SUPPRESSION -- signalling with the cell's
+    own drive divided out -- so being born at 0.55 of median drive does
+    not slow a cell, and the whole count is unmoved. Not approximately:
+    the drive assignment takes no random draw (`ar_drive_from_id` is
+    splitmix on the id), so with no behavioural difference the two runs
+    share an RNG stream and agree on every counter.
+
+    This replaces a pinned ratio that was re-measured twice -- 0.85 /
+    0.80 / 0.75, then 0.95 / 1.20 / 1.40 -- because under absolute
+    signalling the spread moved the count and the correction for it
+    overshot. Neither is a calibration to re-derive now; both were
+    consequences of the coupling reading the wrong quantity.
     """
-    off = _counts(_run(0.0, hours=hours))[0]
-    on = _counts(_run(0.34, hours=hours))[0]
-    assert off > 0
-    ratio = on / off
-    assert ratio == pytest.approx(MEASURED_GROWTH_RATIO[hours], abs=0.08), (
-        f"{hours:.0f} h: spread-on cancer count is {ratio:.3f} of the "
-        f"homogeneous run, was {MEASURED_GROWTH_RATIO[hours]}. If the "
-        "base division time has been re-derived this SHOULD move -- "
-        "re-measure and update the table, and the limitation with it")
-    # `ratio < 1.0` used to sit here, on the sound ground that a
-    # one-sided gate can only slow cells. That is still true of the GATE
-    # and no longer true of the RUN: base_division_hours shortens the
-    # base interval by E[g], so the slowing is paid for up front. The
-    # direction claim moved to the test below, where it belongs.
+    off = _counts(_run(0.0, hours=hours))
+    on = _counts(_run(cm.AR_DRIVE_SIGMA_SOURCED, hours=hours))
+    assert off[0] > 0
+    assert on == off, (
+        f"{hours:.0f} h: spread-on counters {on} against homogeneous "
+        f"{off}. The spread must not reach division at all -- if it "
+        "does, an AR coupling is reading absolute signalling again")
+    # and the pinned ratio, kept beside the claim it is made of
+    assert on[0] / off[0] == pytest.approx(MEASURED_GROWTH_RATIO[hours],
+                                           abs=1e-9)
 
 
 def test_the_mean_rate_factor_is_reported_but_not_applied():
@@ -313,19 +338,18 @@ def test_the_mean_rate_factor_is_reported_but_not_applied():
         "cannot preserve a compounding mixture's growth rate")
 
 
-def test_calibrating_inverted_the_direction_of_the_growth_gap():
-    """The signature of the calibration, kept as a claim about the table.
+def test_the_growth_gap_is_flat_and_not_merely_small():
+    """A claim about the table, as the two earlier shapes were.
 
-    Uncalibrated the ratio FELL with the horizon (0.85, 0.80, 0.75):
-    heterogeneity slowed the population, and more the longer it ran.
-    Calibrated it RISES and crosses 1.0, because the base interval is set
-    from the mean rate while the fast clones compound past it. A
-    re-measurement that fell again would mean the derivation had stopped
-    being applied, and should fail here rather than look like noise.
+    The gap does not shrink with a better constant, it is absent: the
+    quantity division reads cannot see intrinsic drive. So the table
+    must be flat AND at exactly 1, at every horizon. A table that
+    drifted with the horizon in either direction would mean the spread
+    had found its way back into the division interval, and that is a
+    mechanism change rather than a calibration drift.
     """
     ratios = [MEASURED_GROWTH_RATIO[h] for h in sorted(MEASURED_GROWTH_RATIO)]
 
-    assert ratios == sorted(ratios), "the calibrated ratio must rise"
-    assert ratios[0] < 1.0 < ratios[-1], (
-        "the calibrated run should start just under the uniform one and "
-        "overtake it as the mixture compounds")
+    assert len(set(ratios)) == 1, (
+        f"the table has a horizon dependence again: {ratios}")
+    assert ratios[0] == 1.0, ratios

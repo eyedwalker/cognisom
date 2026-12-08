@@ -157,4 +157,4 @@ def test_a_third_of_cancer_cells_are_dependent_deterministically_and_clonally():
 
 def test_unlinked_the_cellular_module_cannot_see_androgen():
     module = cm.CellularModule({"n_normal_cells": 0, "n_cancer_cells": 0})
-    assert module._ar_signalling(0) is None
+    assert module._ar_suppression(0) is None
