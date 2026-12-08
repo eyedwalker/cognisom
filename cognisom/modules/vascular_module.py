@@ -57,6 +57,62 @@ def krogh_weight(distance: float, r_cap: float, r_tissue: float) -> float:
                      _WEIGHT_CAP))
 
 
+# ── how a cell gets its oxygen ──────────────────────────────────────────
+#
+# MEASURED 2026-12-08, section layout, ~2,100 cells, 3 seeds: under
+# KROGH_NEAREST the per-cell oxygen distribution is BINARY. Converting
+# with this module's own mapping (0.21 == arterial 100 mmHg):
+#
+#     pitch  vessels  worst um  median mmHg  HP10 %  anoxic %
+#       22      35      17.8       70.60       0.0      0.0
+#       60       5      48.4       29.18       0.0      0.0
+#       90       4      55.1       23.24       1.1      1.1
+#      120       3      72.1       19.11      19.5     19.5
+#      180       2     129.6        0.00      66.4     66.4
+#
+# HP10 and the anoxic fraction are EQUAL at every pitch: at pitch 120 the
+# 0.071-10 mmHg band holds 1 cell of 2,077, and at pitch 180, 0 of 1,875.
+# A cell is comfortable or it is dead, with nothing in between, because
+# `_exchange_with_tissue` serves each cell from its NEAREST capillary only
+# and gives it nothing at all past `exchange_radius`. Supply from the
+# other vessels never superposes, so there is no partial-supply regime --
+# and the 22 um default pitch was chosen so that no cell falls outside the
+# cylinder, which is what keeps every shipped preset well perfused.
+#
+# That makes measured human prostate tumour oxygenation UNREACHABLE.
+# Milosevic 2012 (PMID 22465832), n=247 localized prostate cancers,
+# electrode: median pO2 6.8 mmHg and median HP10 63%. Pitch 180 reaches
+# HP10 66.4% but with a median of 0.00 -- the right fraction by the wrong
+# mechanism, those cells anoxic and dying rather than hypoxic and alive.
+# No pitch matches both numbers.
+#
+# Removing the cutoff is not an option: krogh_shape is only valid on
+# [Rc, Rt]. Its derivative Rt^2/r - r changes sign at Rt, so past the
+# lethal corner the shape function FALLS and krogh_weight -- a ratio with
+# it underneath -- would start RISING again with distance. The cutoff is
+# load-bearing for that kernel.
+#
+#: Each cell is served by its nearest capillary through the Krogh
+#: cylinder, and receives nothing beyond ``exchange_radius``. The
+#: shipped behaviour; every pinned number in the suite assumes it.
+OXYGEN_KROGH_NEAREST = "krogh_nearest"
+#: PROTOTYPE. Per-cell oxygen is read from the spatial module's oxygen
+#: diffusion field, which already has every capillary as a Dirichlet
+#: boundary at blood level and every cell as an uptake sink, and is
+#: already solved every step -- and read by nothing (the signal
+#: inventory lists it as one of the three dead fields). Diffusion has no
+#: cutoff, so this is the mode that can populate the 1-10 mmHg band.
+#:
+#: Needs ``set_spatial_module``. The field is solved by the spatial
+#: module, which EngineRunner registers AFTER this one, so the values
+#: read here are one step old. The oxygen field is solved implicitly to
+#: its steady state rather than time-stepped, so that lag is the
+#: previous step's sources and sinks, not a transient.
+OXYGEN_FROM_FIELD = "field"
+
+OXYGEN_SUPPLY_MODES = (OXYGEN_KROGH_NEAREST, OXYGEN_FROM_FIELD)
+
+
 #: Serum total testosterone of a eugonadal man, nM, and the free fraction
 #: (Vermeulen 1999, PMID 10523012). Population midpoints -- ESTIMATE.
 EUGONADAL_TOTAL_TESTOSTERONE_NM = 17.0
@@ -218,7 +274,25 @@ class VascularModule(SimulationModule):
         self.blood_lactate_mM = float(self.config.get('blood_lactate_mM', 1.0))
         self.perfusion_ml_per_ml_min = float(self.config.get('perfusion_ml_per_ml_min', 0.15))
         self.exchange_rate = self.config.get('exchange_rate', 1.0)
-        
+
+        # How a cell gets its oxygen. See OXYGEN_SUPPLY_MODES: the
+        # default reproduces the shipped binary distribution, the
+        # prototype reads the diffusion field instead.
+        self.oxygen_supply = str(
+            self.config.get('oxygen_supply', OXYGEN_KROGH_NEAREST))
+        if self.oxygen_supply not in OXYGEN_SUPPLY_MODES:
+            raise ValueError(
+                f"oxygen_supply must be one of {OXYGEN_SUPPLY_MODES}, "
+                f"not {self.oxygen_supply!r}")
+        #: Set by :meth:`set_spatial_module`. Required by OXYGEN_FROM_FIELD
+        #: and unused otherwise.
+        self.spatial_module = None
+        #: Counts the cells whose oxygen came from the field, so a run can
+        #: prove the mode did something rather than assuming it. A flag
+        #: that is accepted and then quietly ignored is this project's
+        #: commonest defect.
+        self.cells_supplied_from_field = 0
+
         # Network layout.
         #
         # 'radial' is the historical pattern and what every preset
@@ -424,7 +498,49 @@ class VascularModule(SimulationModule):
     def set_cellular_module(self, cellular_module):
         """Link to cellular module for exchange"""
         self.cellular_module = cellular_module
-    
+
+    def set_spatial_module(self, spatial_module):
+        """Link to the spatial module, whose oxygen field this module
+        reads under :data:`OXYGEN_FROM_FIELD`."""
+        self.spatial_module = spatial_module
+
+    def _field_oxygen(self, position) -> Optional[float]:
+        """The oxygen field's value at ``position``, or None.
+
+        None means the field is genuinely unavailable, and the caller
+        RAISES on it rather than falling back to the Krogh path. A
+        prototype that silently reverts to the behaviour it was meant to
+        replace would report the old distribution under the new mode's
+        name, which is the one outcome worth preventing outright.
+
+        OUT OF DOMAIN IS NOT ZERO. ``Field.get_concentration_at``
+        returns 0.0 for a position outside the grid, which is
+        indistinguishable from a genuinely anoxic voxel. Reading it as
+        oxygen put cells at 0.00 mmHg while the field's own minimum was
+        14.06 mmHg, and those fake-anoxic cells were the entire HP10
+        statistic -- a measurement artefact wearing the costume of the
+        result this mode exists to produce. So it raises instead: a
+        tissue wider than the oxygen grid is a configuration error, and
+        the only safe thing to do with it is stop.
+        """
+        spatial = self.spatial_module
+        if spatial is None:
+            return None
+        field = getattr(spatial, 'fields', {}).get('oxygen')
+        if field is None:
+            return None
+        idx = field._position_to_index(position)
+        if not field._is_valid_index(idx):
+            raise RuntimeError(
+                f"a cell at {np.asarray(position).round(1).tolist()} sits "
+                f"outside the oxygen field's {tuple(field.grid_size)} grid, "
+                f"where get_concentration_at returns 0.0 -- which this mode "
+                f"would otherwise record as anoxia. Enlarge the spatial "
+                f"domain to cover the tissue, or use "
+                f"{OXYGEN_KROGH_NEAREST!r}.")
+        return float(field.get_concentration_at(position))
+
+
     def update(self, dt: float):
         """Update vascular system"""
         if not self.cellular_module:
@@ -612,6 +728,13 @@ class VascularModule(SimulationModule):
         if not self.cellular_module or not self.capillaries:
             return
 
+        # OXYGEN_FROM_FIELD replaces the oxygen half of this loop only.
+        # Glucose and lactate keep the Krogh path below: this prototype
+        # is about oxygen, and changing three species at once would make
+        # any difference in outcome unattributable.
+        from_field = self.oxygen_supply == OXYGEN_FROM_FIELD
+        self.cells_supplied_from_field = 0
+
         for cell in self.cellular_module.cells.values():
             if not cell.alive:
                 continue
@@ -620,6 +743,26 @@ class VascularModule(SimulationModule):
             # Solved once per cell position, not once per step -- see
             # _serving_capillary for why that is sound and what it costs.
             cap, distance = self._serving_capillary(cell)
+
+            # Oxygen from the field is set BEFORE the exchange-radius
+            # cutoff, because the cells that cutoff excludes are exactly
+            # the ones this mode exists for: under the Krogh path they
+            # receive nothing and sit at zero, and in a real tumour they
+            # are the viable hypoxic compartment.
+            if from_field:
+                level = self._field_oxygen(cell.position)
+                if level is None:
+                    raise RuntimeError(
+                        f"oxygen_supply={OXYGEN_FROM_FIELD!r} needs the "
+                        f"spatial module's oxygen field, and "
+                        f"{'no spatial module was linked' if self.spatial_module is None else 'it has no oxygen field'}"
+                        f". Call set_spatial_module() with a spatial module "
+                        f"that solves 'oxygen', or use "
+                        f"{OXYGEN_KROGH_NEAREST!r}. Not falling back: that "
+                        f"would report the Krogh distribution under this "
+                        f"mode's name.")
+                cell.oxygen = level
+                self.cells_supplied_from_field += 1
 
             if cap is None or distance >= cap.exchange_radius:
                 continue
@@ -630,12 +773,13 @@ class VascularModule(SimulationModule):
                 continue
 
             # O2 in. min(..., drive) forbids overshooting blood level.
-            drive = cap.oxygen - cell.oxygen
-            if drive > 0.0:
-                transfer = min(cap.permeability_O2 * weight * drive * dt,
-                               drive)
-                cell.oxygen += transfer
-                self.total_O2_delivered += float(transfer)
+            if not from_field:
+                drive = cap.oxygen - cell.oxygen
+                if drive > 0.0:
+                    transfer = min(cap.permeability_O2 * weight * drive * dt,
+                                   drive)
+                    cell.oxygen += transfer
+                    self.total_O2_delivered += float(transfer)
 
             # Glucose in.
             drive = cap.glucose - cell.glucose

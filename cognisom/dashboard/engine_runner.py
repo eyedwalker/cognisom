@@ -928,6 +928,13 @@ class EngineRunner:
             immune.set_cellular_module(cellular)
         if vascular and cellular:
             vascular.set_cellular_module(cellular)
+        if vascular and spatial:
+            # Only OXYGEN_FROM_FIELD reads it, and that mode RAISES
+            # rather than falling back if the link is missing, so a run
+            # that asks for the field and does not enable the spatial
+            # module fails loudly instead of silently getting the Krogh
+            # distribution under the field mode's name.
+            vascular.set_spatial_module(spatial)
         if lymphatic and cellular:
             lymphatic.set_cellular_module(cellular)
         if lymphatic and immune:
