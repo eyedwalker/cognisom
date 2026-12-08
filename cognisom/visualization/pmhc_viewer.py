@@ -86,10 +86,16 @@ def banner(structure: Any) -> Tuple[str, str]:
 
 
 def caption(structure: Any) -> str:
-    """The line under the viewer, naming each chain for what it is."""
+    """The line under the viewer, naming each chain for what it is.
+
+    Only chains the file actually contains are named. The peptide-only
+    fallback sets ``mhc_chain_ids=[]`` -- there is no MHC in it at all --
+    and this used to fall back to "A" and "B" anyway, so the caption
+    announced an MHC-I heavy chain and a β2-microglobulin directly under
+    a banner reading "extended peptide chain, no MHC". That is the same
+    defect this module was written to remove, one line lower down.
+    """
     chains = list(getattr(structure, "mhc_chain_ids", []) or [])
-    heavy = chains[0] if chains else "A"
-    b2m = chains[1] if len(chains) > 1 else "B"
     pep = getattr(structure, "peptide_chain_id", "C")
     if getattr(structure, "peptide_is_modelled", False):
         mutation = getattr(structure, "mutation", "")
@@ -101,9 +107,16 @@ def caption(structure: Any) -> str:
         marker = ""
         pep_label = (f"{getattr(structure, 'coordinates_peptide', '')} — the "
                      f"template's own peptide, not the neoantigen")
-    return (f"Chain {heavy} (grey surface): MHC-I heavy chain | "
-            f"Chain {b2m} (purple ribbon): β2-microglobulin | "
-            f"Chain {pep} (coloured atoms): {pep_label}{marker}")
+
+    parts = []
+    if chains:
+        parts.append(f"Chain {chains[0]} (grey surface): MHC-I heavy chain")
+    if len(chains) > 1:
+        parts.append(f"Chain {chains[1]} (purple ribbon): β2-microglobulin")
+    parts.append(f"Chain {pep} (coloured atoms): {pep_label}{marker}")
+    if not chains:
+        parts.append("no MHC in this file — the peptide alone")
+    return " | ".join(parts)
 
 
 def viewer_html(structure: Any, *, element_id: str = "pmhc-viewer",
@@ -116,10 +129,26 @@ def viewer_html(structure: Any, *, element_id: str = "pmhc-viewer",
     C still draws.
     """
     chains = list(getattr(structure, "mhc_chain_ids", []) or [])
-    heavy = chains[0] if chains else "A"
-    b2m = chains[1] if len(chains) > 1 else "B"
     pep = getattr(structure, "peptide_chain_id", "C")
     pdb = _escape(getattr(structure, "pdb_text", ""))
+
+    # Styled only where the chain exists. Styling a chain that is not in
+    # the file is harmless to 3Dmol -- the selector matches nothing --
+    # but it put a surface and a ribbon in the legend-bearing code for a
+    # structure that is a bare peptide, which is how the caption came to
+    # claim them too.
+    mhc_styles = ""
+    if chains:
+        mhc_styles += f"""
+        viewer.setStyle({{chain: "{chains[0]}"}},
+                        {{cartoon: {{color: "0xcccccc", opacity: 0.6}}}});
+        viewer.addSurface($3Dmol.SurfaceType.VDW,
+                          {{opacity: 0.15, color: "0xdddddd"}},
+                          {{chain: "{chains[0]}"}});"""
+    if len(chains) > 1:
+        mhc_styles += f"""
+        viewer.setStyle({{chain: "{chains[1]}"}},
+                        {{cartoon: {{color: "0x6366f1", opacity: 0.3}}}});"""
 
     marker = ""
     index = getattr(structure, "mutation_residue_index", -1)
@@ -151,14 +180,7 @@ def viewer_html(structure: Any, *, element_id: str = "pmhc-viewer",
         // (Dimming by a hardcoded letter list used to erase the peptide
         // on the one template whose peptide chain is not C.)
         viewer.setStyle({{}}, {{cartoon: {{color: "0x444444", opacity: 0.12}}}});
-
-        viewer.setStyle({{chain: "{heavy}"}},
-                        {{cartoon: {{color: "0xcccccc", opacity: 0.6}}}});
-        viewer.addSurface($3Dmol.SurfaceType.VDW,
-                          {{opacity: 0.15, color: "0xdddddd"}},
-                          {{chain: "{heavy}"}});
-        viewer.setStyle({{chain: "{b2m}"}},
-                        {{cartoon: {{color: "0x6366f1", opacity: 0.3}}}});
+{mhc_styles}
         viewer.setStyle({{chain: "{pep}"}}, {{
             stick: {{radius: 0.25, colorscheme: "Jmol"}},
             sphere: {{radius: 0.5, colorscheme: "Jmol"}}
