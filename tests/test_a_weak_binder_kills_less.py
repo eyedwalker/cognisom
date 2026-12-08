@@ -103,12 +103,21 @@ def test_tighter_than_the_reference_cannot_exceed_one():
     assert occupancy_from_ic50(1.0) == occupancy_from_ic50(50.0) == 1.0
 
 
-def test_the_model_declares_itself_an_estimate():
-    assert OCCUPANCY_STATUS == "ESTIMATE"
+def test_the_model_declares_what_is_confirmed_and_what_is_bounded():
+    """Was ``..._declares_itself_an_estimate`` until 2026-12-08.
+
+    Phase 3 (``occupancy_calibrated_against_tesla``) confirmed the
+    direction against 608 TESLA pairs and bounded the magnitude above,
+    so a bare ESTIMATE now understates the provenance. BOUNDED is the
+    accurate word: direction tested, magnitude constrained on one side
+    only.
+    """
+    assert OCCUPANCY_STATUS == "BOUNDED"
     assert "33038342" in OCCUPANCY_SOURCE, "the direction anchor"
-    assert "ESTIMATE" in OCCUPANCY_SOURCE
+    assert "CONFIRMED" in OCCUPANCY_SOURCE
+    assert "BOUNDED ABOVE" in OCCUPANCY_SOURCE
     r = occupancy_report()
-    assert r["status"] == "ESTIMATE"
+    assert r["status"] == "BOUNDED"
     assert "saturate" in r["cannot_distinguish"]
 
 
@@ -188,19 +197,44 @@ def test_the_immune_module_can_be_asked_for_it():
         {'peptide_occupancy': True}).peptide_occupancy_enabled is True
 
 
-def test_the_magnitude_is_still_declared_unsourced():
-    """The reason the default is off must stay visible in the model.
+def test_promoting_the_status_did_not_license_the_default():
+    """This test used to assert the opposite coupling, and was wrong.
 
-    If OCCUPANCY_STATUS is ever promoted, the argument for keeping this
-    off disappears with it, so the two must move together.
+    It said: "If OCCUPANCY_STATUS is ever promoted, the argument for
+    keeping this off disappears with it, so the two must move together."
+    Phase 3 promoted the status and the argument did NOT disappear --
+    because the bound is ONE-SIDED, and on the side that makes things
+    worse. The likelihood keeps rising as the effective concentration
+    falls, so the TESLA labels prefer a STEEPER attenuation than 50 nM
+    gives: lower occupancy for weak binders, a larger effect on the kill
+    signal, and the treatment-effect sign flip at least as pronounced.
+
+    Evidence that bounds a parameter on the permissive side only is not
+    evidence for enabling it. So the two must NOT move together, and
+    this test now holds them apart.
     """
     from cognisom.engine.py.immune.mhc_loading import (
-        OCCUPANCY_SOURCE, OCCUPANCY_STATUS, PEPTIDE_CONCENTRATION_NM)
-    assert OCCUPANCY_STATUS == "ESTIMATE"
-    assert "ESTIMATE" in OCCUPANCY_SOURCE
+        OCCUPANCY_STATUS, PEPTIDE_CONCENTRATION_NM)
+    from cognisom.validation import (
+        occupancy_calibrated_against_tesla as cal)
+
+    assert OCCUPANCY_STATUS == "BOUNDED"
+    assert cal.MLE_AT_SEARCH_FLOOR is True, (
+        "the one-sidedness is the whole argument; if the data ever "
+        "bound this from below, revisit whether the default should flip")
+    assert cal.verdict()["bounded_below"] is False
     assert PEPTIDE_CONCENTRATION_NM == 50.0, (
         "the concentration moved; the measured consequences in the test "
         "above were taken at 50 nM and need re-measuring")
+
+    # The default itself, read from a fresh module rather than asserted
+    # about from memory.
+    import inspect
+
+    from cognisom.modules.immune_module import ImmuneModule
+    src = inspect.getsource(ImmuneModule.__init__)
+    assert "self.config.get('peptide_occupancy', False)" in src, (
+        "peptide occupancy must still default to OFF")
 
 
 # ── the recorded experiment ───────────────────────────────────────

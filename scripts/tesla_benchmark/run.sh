@@ -20,3 +20,9 @@ SSL_CERT_FILE="$("$PY" -c 'import certifi;print(certifi.where())')" \
 
 echo; echo "=== placement among the 25 teams ==="
 "$PY" -I leaderboard.py downloads/mmc5.xlsx 0.267
+
+# Re-derives cognisom/validation/occupancy_calibrated_against_tesla.py.
+# Not -I: it imports cognisom, like score.py.
+echo; echo "=== peptide-occupancy calibration (Phase 3) ==="
+SSL_CERT_FILE="$("$PY" -c 'import certifi;print(certifi.where())')" \
+  "$PY" occupancy_calibration.py labels.tsv

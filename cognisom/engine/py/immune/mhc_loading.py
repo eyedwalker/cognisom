@@ -266,26 +266,51 @@ class MHCLoader:
 # which is the point of the strong-binder cut, but it means the model is
 # blind to differences among strong binders.
 
-#: Effective peptide concentration, in nM. ESTIMATE -- the one free
-#: parameter of the occupancy model, and the only unsourced number in
-#: it. Set equal to the strong-binder cut so a peptide at that cut sits
-#: at half-maximal single-site occupancy.
+#: Effective peptide concentration, in nM. BOUNDED by the TESLA labels
+#: as of 2026-12-08: a 95% profile-likelihood interval of [0.01, 100]
+#: nM, so this value is consistent with them, but the maximum sits at
+#: the floor of the search and the data do NOT bound it from below.
+#: A BOUNDED CHOICE, not a fitted value. Set equal to the strong-binder
+#: cut so a peptide at that cut sits at half-maximal single-site
+#: occupancy. See cognisom/validation/occupancy_calibrated_against_tesla.
 PEPTIDE_CONCENTRATION_NM: float = 50.0
+
+#: Upper bound on the above from the TESLA labels, in nM (95% profile
+#: likelihood on 608 peptide-HLA pairs). A value above this is
+#: inconsistent with measured T-cell recognition; a test holds the
+#: shipped value under it.
+PEPTIDE_CONCENTRATION_MAX_NM: float = 100.0
 
 #: The affinity an occupancy of 1.0 refers to: the conventional
 #: NetMHCpan strong-binder cut, already used throughout this module.
 OCCUPANCY_REFERENCE_IC50_NM: float = 50.0
 
-OCCUPANCY_STATUS = "ESTIMATE"
+OCCUPANCY_STATUS = "BOUNDED"
 
 OCCUPANCY_SOURCE = (
     "single-site (Langmuir) occupancy normalised to the 50 nM "
-    "strong-binder cut; direction sourced from Wells 2020, Cell "
-    "183:818, PMID 33038342 (recognised peptides had significantly "
-    "stronger MHC binding; Table S4 gives 11.2% validated below 50 nM "
-    "against a 6.1% base rate), but the effective peptide "
-    "concentration is an ESTIMATE with no source"
+    "strong-binder cut. Direction CONFIRMED against Wells 2020, Cell "
+    "183:818, PMID 33038342, Table S4: fitting the recognition rate of "
+    "608 peptide-HLA pairs beats a constant rate at 2dlogL = 21.0 on "
+    "1 df. Magnitude BOUNDED ABOVE at 100 nM (95% profile likelihood) "
+    "and not bounded below, so the value is a bounded choice rather "
+    "than a fitted one"
 )
+
+# WHY A RANKING METRIC CANNOT SET THIS, measured 2026-12-08. Occupancy
+# is min(1, (p + ref) / (p + x)): strictly decreasing in x for x > ref
+# and exactly 1.0 for x <= ref, whatever p is. So every p induces the
+# SAME ordering of peptides, and AUROC on the TESLA labels is
+# 0.7302503905 at p = 0.01 nM and at p = 1,000,000 nM alike -- identical
+# to ten decimals across eight orders of magnitude. The suggestion to
+# "score the ranking and set this from data" would have produced a
+# number and licensed nothing. Calibrate it against the recognition
+# RATE, never the order.
+#
+# AND DO NOT PUT OCCUPANCY IN THE RANKING PATH: the transform LOSES
+# 0.0244 AUROC against the raw affinity it is computed from (0.7303 vs
+# 0.7547), because normalising to the cut ties every binder at or below
+# 50 nM. It is a magnitude on the kill signal, not a score to sort by.
 
 
 def occupancy_from_ic50(
@@ -318,9 +343,14 @@ def occupancy_report() -> Dict[str, object]:
         "quantity": "share of a cell's MHC-I carrying one peptide",
         "model": "single-site (Langmuir), normalised to a strong binder",
         "peptide_concentration_nm": PEPTIDE_CONCENTRATION_NM,
+        "peptide_concentration_max_nm": PEPTIDE_CONCENTRATION_MAX_NM,
         "reference_ic50_nm": OCCUPANCY_REFERENCE_IC50_NM,
         "status": OCCUPANCY_STATUS,
         "source": OCCUPANCY_SOURCE,
+        "calibration": (
+            "direction confirmed and magnitude bounded above against "
+            "608 TESLA peptide-HLA pairs; a ranking metric cannot see "
+            "this parameter at all"),
         "cannot_distinguish": (
             "affinities tighter than the reference cut: they all "
             "saturate at 1.0"),

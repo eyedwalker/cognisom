@@ -774,11 +774,31 @@ class ImmuneModule(SimulationModule):
         # cancer clinically, that agreement is qualitative and cannot
         # license the magnitude that produced it.
         #
-        # What would settle it: the TESLA table -- 608 peptides with
-        # measured affinity and measured T-cell recognition, already
-        # parsed, training overlap checked at 1 of 605. Score the
-        # ranking against it, then set this from data instead of choice.
-        # Pass peptide_occupancy=True to use it meanwhile.
+        # PUT TO THE TESLA TABLE, 2026-12-08. The recipe this comment
+        # used to give -- "score the ranking against it, then set this
+        # from data" -- WAS WRONG, and measurably so. Occupancy is
+        # monotone in affinity for every concentration, so AUROC on the
+        # 608 labels is 0.7302503905 at 0.01 nM and at 1,000,000 nM
+        # alike. Ranking cannot see the parameter; scoring it would have
+        # produced a number and licensed nothing.
+        #
+        # Fitting the recognition RATE does see it. The affinity
+        # dependence is confirmed against the constant-rate null this
+        # flag implements when off (2dlogL = 21.0, 1 df), and the
+        # concentration is bounded ABOVE at 100 nM, with 50 nM inside
+        # the interval. See validation/occupancy_calibrated_against_tesla.
+        #
+        # THAT IS NOT A LICENCE TO TURN THIS ON, and the direction is
+        # why: the likelihood keeps rising as the concentration falls,
+        # so the data prefer a STEEPER falloff than 50 nM gives -- lower
+        # occupancy for weak binders, a LARGER effect on the kill
+        # signal, and the sign flip described above at least as
+        # pronounced. The calibration bounds the knob; it does not
+        # settle whether the modelled drug should work. The gate that
+        # recognises every peptide regardless of IC50 is still the
+        # bigger error and is still unfixed.
+        #
+        # Pass peptide_occupancy=True to use it deliberately.
         self.peptide_occupancy_enabled = bool(
             self.config.get('peptide_occupancy', False))
         # The peptides this patient's T cells are specific for, by
