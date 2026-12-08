@@ -25,6 +25,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import cognisom.dashboard as _dashboard_pkg
 from cognisom.biousd import standard as biousd
 from cognisom.dashboard.page_config import safe_set_page_config
 
@@ -37,7 +38,15 @@ VERSION_DOI = "10.5281/zenodo.23700359"
 INSTALL = f'pip install "git+{REPO}@v{biousd.VERSION}"'
 
 _EXAMPLES = Path(biousd.__file__).resolve().parent / "examples"
-_ASSETS = Path(__file__).resolve().parent.parent / "assets"
+# Resolved from the PACKAGE, not from __file__. A public page is run by
+# app.py with exec(compile(...)), which does not rebind __file__ -- so
+# inside this page __file__ is app.py, and parent.parent pointed at
+# cognisom/ rather than cognisom/dashboard/. The directory simply did
+# not exist, .exists() was False, and the whole section silently did not
+# render in production while rendering perfectly under AppTest, which
+# runs the page as a script. 44_roadmap.py resolves its videos this way
+# for the same reason.
+_ASSETS = Path(_dashboard_pkg.__file__).resolve().parent / "assets"
 
 
 def _targets_caption(facts_path: Path) -> str:

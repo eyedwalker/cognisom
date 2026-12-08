@@ -133,6 +133,70 @@ def test_the_candidate_rows_are_a_superset_of_the_two_panels(manifest):
             "candidates the run scored")
 
 
+# ── a public page may not find its files through __file__ ────────────
+#
+# This section exists because the lane below was GREEN while production
+# rendered nothing at all.
+#
+# app.py serves a public page with ``exec(compile(page.read_text(), ...))``,
+# which does not rebind ``__file__``. Inside an exec'd page ``__file__``
+# is still app.py's, so ``Path(__file__).parent.parent / "assets"``
+# resolved to ``cognisom/assets`` -- a directory that does not exist.
+# ``_TARGETS_PNG.exists()`` was False and the whole section was skipped,
+# silently, on the only route real visitors take.
+#
+# AppTest.from_file runs the page as a script, where ``__file__`` IS the
+# page, so every render test passed. The rule below is checked
+# statically against the source, because that is the thing the two
+# execution paths disagree about.
+
+def _public_page_files():
+    """The pages app.py serves by exec, read out of its own table."""
+    app = (REPO / "cognisom" / "dashboard" / "app.py").read_text()
+    names = re.findall(r'"\w+": \("(\d+_\w+\.py)"', app)
+    assert names, "could not read _PUBLIC_PAGES out of app.py"
+    return [REPO / "cognisom" / "dashboard" / "_pages" / n for n in names]
+
+
+#: The BARE builtin only. ``some_module.__file__`` is the correct
+#: pattern and must not be flagged -- it is an attribute of an imported
+#: module, which is exactly what survives exec.
+_BARE_DUNDER_FILE = re.compile(r"(?<![\w.])__file__")
+
+
+@pytest.mark.parametrize("page", _public_page_files(),
+                         ids=lambda p: p.name)
+def test_a_public_page_does_not_locate_files_through_dunder_file(page):
+    uses = [line.strip() for line in page.read_text().splitlines()
+            if _BARE_DUNDER_FILE.search(line)
+            and not line.strip().startswith("#")]
+    assert not uses, (
+        f"{page.name} is served by exec(), where __file__ is app.py's, so "
+        f"these resolve to the wrong directory and fail silently: {uses}. "
+        "Resolve from the package instead, as 44_roadmap.py does: "
+        'Path(_dashboard_pkg.__file__).resolve().parent / "assets"')
+
+
+def test_the_guard_above_catches_the_bare_builtin_it_is_about():
+    """The regex has to reject one spelling and accept the other, and
+    both halves matter: a guard that flags nothing would have passed
+    just as quietly as the bug it is here to catch."""
+    assert _BARE_DUNDER_FILE.search('Path(__file__).parent / "assets"')
+    assert not _BARE_DUNDER_FILE.search(
+        'Path(_dashboard_pkg.__file__).resolve().parent / "assets"')
+    assert not _BARE_DUNDER_FILE.search(
+        'Path(biousd.__file__).resolve().parent / "examples"')
+
+
+def test_the_figure_section_resolves_its_assets_from_the_package():
+    import cognisom.dashboard as dashboard_pkg
+    resolved = Path(dashboard_pkg.__file__).resolve().parent / "assets"
+    assert resolved == ASSETS, (
+        f"this test's idea of the assets directory ({ASSETS}) and the "
+        f"page's ({resolved}) have diverged")
+    assert (resolved / "what_a_t_cell_sees.png").is_file()
+
+
 # ── the page may not type what the manifest holds ────────────────────
 
 def test_the_page_does_not_type_the_runs_numbers(manifest):
