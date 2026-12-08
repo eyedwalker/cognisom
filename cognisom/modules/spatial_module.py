@@ -858,6 +858,16 @@ class SpatialModule(SimulationModule):
         # normalised by. Overridden from the vascular module when it is
         # linked, so the two cannot drift.
         self.arterial_O2 = float(self.config.get('arterial_O2', 0.21))
+        # Which oxygen consumption rate the field uses. See
+        # O2_CONSUMPTION_MODES: the default is the shipped
+        # phenomenological decay, which cannot produce a gradient.
+        self.oxygen_consumption = str(self.config.get(
+            'oxygen_consumption', self.O2_CONSUMPTION_PHENOMENOLOGICAL))
+        if self.oxygen_consumption not in self.O2_CONSUMPTION_MODES:
+            raise ValueError(
+                f"oxygen_consumption must be one of "
+                f"{self.O2_CONSUMPTION_MODES}, not "
+                f"{self.oxygen_consumption!r}")
         self.arterial_testosterone_nM = 0.0   # set from the vascular module
         self.blood_lactate_mM = 1.0           # set from the vascular module
         self.perfusion_ml_per_ml_min = 0.15   # set from the vascular module
@@ -954,8 +964,67 @@ class SpatialModule(SimulationModule):
     #: CellularModule._update_metabolism, which hard-codes them (0.1 /h
     #: for cancer, 0.15 /h otherwise). Glucose is read off the cellular
     #: module instead, which exposes it as a configurable attribute.
+    #:
+    #: THESE ARE NOT A VOLUMETRIC CONSUMPTION RATE, and using them as one
+    #: is why the oxygen field is flat. They are the cellular module's
+    #: PHENOMENOLOGICAL hour-scale oxygen-sufficiency decay, chosen
+    #: against a 24 h division time -- the vascular module says so
+    #: outright ("cell.oxygen is a phenomenological hour-scale
+    #: oxygen-sufficiency state ... not to claim the cell is solving a
+    #: diffusion equation"). Passed to add_uptake they give a secant
+    #: uptake k = q/C_art = 0.714 /h and a diffusion length
+    #: sqrt(D/k) = 3,175 um against a ~200 um domain, so no gradient can
+    #: form. MEASURED 2026-12-08: the field's median is 100.00 mmHg at
+    #: every vessel pitch from 22 to 180 um. One number serving two
+    #: incompatible physical roles, and nothing read the field, so
+    #: nothing caught it.
     O2_DEMAND_CANCER = 0.10
     O2_DEMAND_NORMAL = 0.15
+
+    #: MEASURED tumour oxygen consumption, mmHg of O2 per second.
+    #:
+    #: Grimes & Currell 2018 (PMID 30111663) report 22.10 +/- 4.24
+    #: mmHg/s for DLD-1 tumour spheroids. Grimes 2014 (PMID 24430128)
+    #: measured the same quantity on DLD1 spheroids by a different route
+    #: -- 7.29 +/- 1.4e-7 m^3 O2 kg^-1 s^-1, validated against stained
+    #: sections -- which at a tissue density of 1000 kg/m^3 and a
+    #: dissolved-O2 coefficient of 3.1e-5 mL O2/(mL.mmHg) is 23.52 +/-
+    #: 4.52 mmHg/s. The two AGREE within their stated errors, which is
+    #: why this is quotable rather than merely published.
+    #:
+    #: Colorectal spheroids, not prostate, and avascular spheroids are
+    #: not perfused tissue -- so ESTIMATE with a measured centre, in the
+    #: sense the kill calibration uses the word.
+    OCR_TUMOUR_MMHG_PER_S = 22.10
+
+    #: The same rate as a first-order uptake in 1/h, which is what
+    #: add_uptake takes: the secant linearisation through the arterial
+    #: operating point, k = q / C_arterial, with q converted from mmHg/s
+    #: to the engine's normalised units by the vascular module's own
+    #: documented mapping (0.21 == arterial 100 mmHg).
+    #:
+    #: Works out at ~796 /h against the 0.714 /h above -- a factor of
+    #: 1,114 -- giving a diffusion length of 95 um instead of 3,175 um.
+    #: Grimes 2014's own measured diffusion limit of 232 +/- 22 um
+    #: implies a somewhat smaller k (~268 /h, L = 164 um) because the
+    #: planar zeroth-order limit is sqrt(2) times the secant length and
+    #: the spheroid geometry differs again, so the honest range is
+    #: roughly 270-800 /h. Which end is right is settled by MEASURING
+    #: the engine's own diffusion limit against that 232 +/- 22 um, not
+    #: by picking an algebraic route and trusting it.
+    OCR_UPTAKE_PER_H = (OCR_TUMOUR_MMHG_PER_S * 3600.0) * (0.21 / 100.0) / 0.21
+
+    #: Which of the two the oxygen field uses.
+    #:
+    #: "phenomenological" is the shipped behaviour and keeps every pinned
+    #: number; "measured" uses OCR_UPTAKE_PER_H. Separate from the
+    #: vascular module's ``oxygen_supply`` on purpose: supply route and
+    #: consumption rate are independent, and varying them together would
+    #: make any change in outcome unattributable to either.
+    O2_CONSUMPTION_PHENOMENOLOGICAL = "phenomenological"
+    O2_CONSUMPTION_MEASURED = "measured"
+    O2_CONSUMPTION_MODES = (O2_CONSUMPTION_PHENOMENOLOGICAL,
+                            O2_CONSUMPTION_MEASURED)
 
     def set_cellular_module(self, cellular_module):
         """Link the cell population that consumes from these fields."""
@@ -1063,9 +1132,21 @@ class SpatialModule(SimulationModule):
                     continue
                 is_cancer = getattr(cell, 'cell_type', '') == 'cancer'
                 if oxygen is not None and self.arterial_O2 > 0:
-                    q = (self.O2_DEMAND_CANCER if is_cancer
-                         else self.O2_DEMAND_NORMAL) * frac
-                    oxygen.add_uptake(cell.position, q / self.arterial_O2)
+                    if (self.oxygen_consumption
+                            == self.O2_CONSUMPTION_MEASURED):
+                        # Already a first-order uptake in 1/h, so it is
+                        # NOT divided by arterial again -- the secant
+                        # linearisation is baked into OCR_UPTAKE_PER_H.
+                        # Still scaled by the cell's share of the voxel,
+                        # which is what turns a tissue rate into this
+                        # voxel's rate.
+                        oxygen.add_uptake(cell.position,
+                                          self.OCR_UPTAKE_PER_H * frac)
+                    else:
+                        q = (self.O2_DEMAND_CANCER if is_cancer
+                             else self.O2_DEMAND_NORMAL) * frac
+                        oxygen.add_uptake(cell.position,
+                                          q / self.arterial_O2)
                 if glucose is not None and self.arterial_glucose > 0:
                     q = (glu_cancer if is_cancer else glu_normal) * frac
                     glucose.add_uptake(cell.position,

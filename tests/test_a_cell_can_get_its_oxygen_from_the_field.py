@@ -238,3 +238,110 @@ def test_out_of_domain_is_not_read_as_anoxia():
     with pytest.raises(RuntimeError) as refused:
         module._field_oxygen(np.array([192.5, 191.7, 71.1]))
     assert "anoxia" in str(refused.value), str(refused.value)
+
+
+# ── the consumption rate, and what sourcing it changes ──────────────────
+#
+# The field's flatness was never a solver fault. Its uptake was the
+# cellular module's PHENOMENOLOGICAL hour-scale sufficiency decay
+# (O2_DEMAND_NORMAL = 0.15 /h) reused as a VOLUMETRIC consumption rate --
+# one number in two incompatible physical roles, unnoticed because
+# nothing read the field.
+#
+# Sourced instead from two independent primary measurements that agree
+# within their stated errors: Grimes & Currell 2018 (PMID 30111663) give
+# 22.10 +/- 4.24 mmHg/s for DLD-1 spheroids, and Grimes 2014 (PMID
+# 24430128) measured 7.29 +/- 1.4e-7 m^3 O2 kg^-1 s^-1 on DLD1 spheroids
+# validated against stained sections, which converts to 23.52 +/- 4.52
+# mmHg/s.
+#
+# WHAT THAT OVERTURNS. thiele_modulus's own docstring records phi =
+# 0.0119 and concludes "this tissue extent is NOT diffusion-limited for
+# O2 ... no correct diffusion solve can produce a gradient on it", and
+# that is WHY cell oxygen stays on the Krogh conductance. The conclusion
+# is sound; its premise was the wrong consumption rate. MEASURED
+# 2026-12-08, same geometry, pitch 60, grid (26,26,10):
+#
+#     phenomenological : phi = 0.0328, vessel->corner drop  0.01%
+#     measured (sourced): phi = 1.1017, vessel->corner drop 5.97%
+#
+# phi crosses the docstring's own phi ~ 1 threshold, so the domain IS
+# diffusion-limited once the rate is measured rather than borrowed.
+
+
+def test_the_sourced_rate_is_the_published_measurement():
+    """The constant is its two sources' value, not a fitted number.
+
+    Pinned loosely on purpose: what matters is that it sits inside the
+    overlap of two independent measurements, not that it equals one of
+    them to a decimal place.
+    """
+    from cognisom.modules.spatial_module import SpatialModule as S
+
+    assert 22.10 - 4.24 <= S.OCR_TUMOUR_MMHG_PER_S <= 23.52 + 4.52, (
+        f"{S.OCR_TUMOUR_MMHG_PER_S} mmHg/s is outside the range the two "
+        f"measurements agree on")
+
+
+def test_the_sourced_rate_is_orders_above_the_phenomenological_one():
+    """The claim, with the numbers beside it rather than pinned.
+
+    If these ever come close, one of them has been redefined and the
+    reason this mode exists has gone with it.
+    """
+    from cognisom.modules.spatial_module import SpatialModule as S
+
+    secant_phenomenological = S.O2_DEMAND_NORMAL / 0.21
+    assert S.OCR_UPTAKE_PER_H > 100 * secant_phenomenological, (
+        f"sourced uptake {S.OCR_UPTAKE_PER_H:.1f} /h is only "
+        f"{S.OCR_UPTAKE_PER_H / secant_phenomenological:.0f}x the "
+        f"phenomenological {secant_phenomenological:.3f} /h; it was 1,114x")
+
+
+def test_the_default_consumption_is_the_shipped_one():
+    """Every pinned field number assumes the phenomenological rate."""
+    from cognisom.modules.spatial_module import SpatialModule
+
+    module = SpatialModule({})
+    assert module.oxygen_consumption == (
+        SpatialModule.O2_CONSUMPTION_PHENOMENOLOGICAL)
+
+    with pytest.raises(ValueError):
+        SpatialModule({"oxygen_consumption": "measured-ish"})
+
+
+def test_sourcing_the_rate_makes_the_domain_diffusion_limited():
+    """phi crosses the threshold thiele_modulus itself names.
+
+    This is the assertion that overturns the premise: not that the field
+    now matches a clinical distribution -- it does not, see the module
+    note -- but that the documented reason for never reading it ("no
+    correct diffusion solve can produce a gradient on it") was a
+    consequence of the borrowed rate.
+    """
+    from cognisom.dashboard.engine_runner import EngineRunner
+
+    phi = {}
+    for mode in ("phenomenological", "measured"):
+        np.random.seed(SEED)
+        overrides = {m: {"section": {"vessel_pitch": 60.0}}
+                     for m in ("cellular", "vascular", "immune")}
+        overrides["spatial"] = {"oxygen_consumption": mode,
+                                "grid_size": (26, 26, 10)}
+        runner = EngineRunner(
+            dt=0.05, duration=0.2, tissue="section",
+            modules_enabled={"cellular": True, "vascular": True,
+                             "spatial": True}, overrides=overrides)
+        runner.run()
+        phi[mode] = runner.engine.modules[
+            "spatial"].fields["oxygen"].thiele_modulus()
+
+    assert phi["phenomenological"] < 0.2, (
+        f"the borrowed rate should leave the domain far from "
+        f"diffusion-limited, but phi = {phi['phenomenological']:.4f}")
+    assert phi["measured"] > 0.5, (
+        f"the sourced rate should bring the domain to within reach of "
+        f"diffusion-limited, but phi = {phi['measured']:.4f}")
+    assert phi["measured"] > 20 * phi["phenomenological"], (
+        f"phi moved only {phi['measured']/phi['phenomenological']:.1f}x "
+        f"(0.0328 -> 1.1017, i.e. 34x, when this was written)")
