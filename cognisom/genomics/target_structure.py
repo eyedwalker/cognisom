@@ -37,6 +37,45 @@ _CACHE_DIR = Path(os.environ.get(
 ))
 
 
+def _usable_cache_dir(preferred: Path) -> Optional[Path]:
+    """The first of ``preferred`` / the user cache that can be written.
+
+    Returns ``None`` when neither can, and that is a supported state:
+    the cache is an optimisation, so losing it must cost a re-fetch, not
+    the feature.
+
+    WHY. The default lives under ``/opt/cognisom``, which exists on the
+    deployed box and on no developer's machine. ``__init__`` called
+    ``mkdir(parents=True)`` on it unguarded, so merely CONSTRUCTING a
+    builder raised ``PermissionError: '/opt/cognisom'`` anywhere else --
+    and the dashboard reported that as "Failed to build structure",
+    which reads like the structure could not be built rather than like a
+    directory could not be made. Every allele failed identically,
+    including the ones with a perfectly good template.
+    """
+    candidates = [preferred]
+    fallback = Path.home() / ".cache" / "cognisom" / "hla_templates"
+    if fallback != preferred:
+        candidates.append(fallback)
+
+    for path in candidates:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            # mkdir succeeding does not prove the directory is writable:
+            # it may already exist, owned by someone else. The cache is
+            # only ever useful if a file can land in it.
+            probe = path / ".write_probe"
+            probe.write_text("")
+            probe.unlink()
+            return path
+        except OSError as exc:
+            logger.info("HLA template cache unusable at %s (%s)", path, exc)
+    logger.warning(
+        "No writable HLA template cache; templates will be re-fetched "
+        "each time. Set COGNISOM_HLA_CACHE to a writable directory.")
+    return None
+
+
 @dataclass
 class PeptideMHCStructure:
     """Result of peptide-MHC structure building.
@@ -195,8 +234,7 @@ class TargetStructureBuilder:
     """
 
     def __init__(self, cache_dir: Optional[Path] = None):
-        self._cache_dir = cache_dir or _CACHE_DIR
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        self._cache_dir = _usable_cache_dir(cache_dir or _CACHE_DIR)
 
     def build(self, neoantigen) -> PeptideMHCStructure:
         """Build peptide-MHC structure for a neoantigen.
@@ -299,35 +337,51 @@ class TargetStructureBuilder:
             return None
 
         pdb_id = template_info["pdb_id"]
-        cache_path = self._cache_dir / f"{pdb_id}.pdb"
+        # None when no directory could be made writable; the fetch
+        # below still runs, it just cannot be remembered.
+        cache_path = (self._cache_dir / f"{pdb_id}.pdb"
+                      if self._cache_dir else None)
 
         # Check cache
-        if cache_path.exists():
+        if cache_path is not None and cache_path.exists():
             pdb_text = cache_path.read_text()
             if len(pdb_text) > 100:
                 return {**template_info, "pdb_text": pdb_text}
 
-        # Fetch from RCSB
+        # Fetch from RCSB.
+        #
+        # requests, not urllib: urllib trusts the SYSTEM certificate
+        # store, which on a stock macOS Python has no CA bundle, so
+        # every fetch died with CERTIFICATE_VERIFY_FAILED and the
+        # builder quietly fell through to the peptide-only structure.
+        # The page then showed a bare chain of spheres for an allele
+        # that has a perfectly good crystal structure, and said nothing
+        # about why. requests ships certifi's bundle and is already a
+        # dependency.
         try:
-            import urllib.request
+            import requests
 
             url = f"https://files.rcsb.org/download/{pdb_id}.pdb"
             logger.info("Fetching %s from RCSB PDB...", pdb_id)
 
-            req = urllib.request.Request(url, headers={"User-Agent": "Cognisom/1.0"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                pdb_text = resp.read().decode("utf-8", errors="replace")
+            resp = requests.get(url, timeout=30,
+                                headers={"User-Agent": "Cognisom/1.0"})
+            resp.raise_for_status()
+            pdb_text = resp.text
 
             if len(pdb_text) < 100:
                 logger.warning("RCSB returned empty/short PDB for %s", pdb_id)
                 return None
 
-            # Cache it
-            try:
-                cache_path.write_text(pdb_text)
-                logger.info("Cached %s to %s (%d bytes)", pdb_id, cache_path, len(pdb_text))
-            except OSError:
-                pass  # Cache write failure is non-fatal
+            # Cache it. None means no writable directory was found at
+            # construction; the structure is still returned.
+            if cache_path is not None:
+                try:
+                    cache_path.write_text(pdb_text)
+                    logger.info("Cached %s to %s (%d bytes)",
+                                pdb_id, cache_path, len(pdb_text))
+                except OSError:
+                    pass  # Cache write failure is non-fatal
 
             return {**template_info, "pdb_text": pdb_text}
 
@@ -376,9 +430,10 @@ class TargetStructureBuilder:
         cache_key = hashlib.md5(
             f"{hla_allele}:{peptide}".encode()
         ).hexdigest()[:12]
-        cache_path = self._cache_dir / f"af2_{cache_key}.pdb"
+        cache_path = (self._cache_dir / f"af2_{cache_key}.pdb"
+                      if self._cache_dir else None)
 
-        if cache_path.exists():
+        if cache_path is not None and cache_path.exists():
             pdb_text = cache_path.read_text()
             if len(pdb_text) > 100:
                 logger.info("Using cached AF2 prediction for %s:%s", hla_allele, peptide)
@@ -410,10 +465,11 @@ class TargetStructureBuilder:
                     confidence = sum(result.plddt_scores) / len(result.plddt_scores)
 
                 # Cache
-                try:
-                    cache_path.write_text(pdb_text)
-                except OSError:
-                    pass
+                if cache_path is not None:
+                    try:
+                        cache_path.write_text(pdb_text)
+                    except OSError:
+                        pass
 
                 return PeptideMHCStructure(
                     pdb_text=pdb_text,
@@ -505,7 +561,7 @@ class TargetStructureBuilder:
 
     def clear_cache(self):
         """Remove all cached structures."""
-        if self._cache_dir.exists():
+        if self._cache_dir is not None and self._cache_dir.exists():
             for f in self._cache_dir.glob("*.pdb"):
                 f.unlink()
             logger.info("Cleared structure cache at %s", self._cache_dir)
