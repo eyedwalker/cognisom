@@ -137,6 +137,12 @@ class SpatialField:
         self.mm_iterations = 0
         self.mm_residual = 0.0
         self.mm_nonconvergences = 0
+        # Times a warm-started Picard failed and the cold arterial start
+        # was re-run to rescue it. Not a defect: the warm start is an
+        # optimisation and this is the cost of taking it. A count that
+        # keeps pace with the solve count means warm starting is not
+        # paying for itself on this geometry.
+        self.mm_warm_restarts = 0
 
         # Dirichlet voxels, [(index, value), ...]: a capillary holds the
         # interstitium at the plasma level it carries. This is the
@@ -305,9 +311,21 @@ class SpatialField:
         the blood carries. This is the Krogh-Erlang inner boundary
         condition and introduces no free parameter -- the value is the
         arterial level the vascular module already uses.
+
+        Returns True if the position landed INSIDE the grid. A caller
+        that pins a boundary condition needs to be able to find out:
+        ``_assemble_matrix`` skips an out-of-domain index, so a pin that
+        misses the grid is accepted here and then does nothing, and a
+        field with no reachable Dirichlet node at all relaxes to zero --
+        which for oxygen is indistinguishable from anoxia. The sample
+        loop over a vessel legitimately runs past the box at the
+        overhang, so a single miss is normal and this is not an error
+        here; it is the caller's business to notice a vessel that misses
+        EVERY time. See the capillary loop in ``_update_fields``.
         """
         idx = self._position_to_index(position)
         self.dirichlet.append((idx, float(value)))
+        return self._is_valid_index(idx)
 
     def clear_sources_sinks(self):
         """Clear all sources, sinks, uptake and Dirichlet voxels.
@@ -780,7 +798,29 @@ class SpatialField:
     #: which is a converged answer being thrown away on arithmetic. A
     #: relative max-change of 1e-6 is a change of one part in a million
     #: per iterate, far below anything this field is read to.
-    MM_MAX_ITER = 60
+    #:
+    #: THE CAP IS A SAFETY NET, NOT A TUNING KNOB, and 60 was not one.
+    #: MEASURED 2026-12-08 on a 620 um block with vessels at the two
+    #: in-plane margins -- the geometry a realistic lesion needs -- the
+    #: iteration count rises with the domain, because the anoxic front
+    #: is further from the boundary that pins it:
+    #:
+    #:     grid          voxels   iters to 1e-6 at damping 0.6/0.8/1.0
+    #:     (26, 26,  7)    4,732         16 / 11 /  8
+    #:     (62, 62,  3)   11,532         67 / 51 / 41
+    #:     (62, 62,  7)   26,908         68 / 52 / 42
+    #:
+    #: At 60 the 620 um block came back at residual 2.8e-6 and was
+    #: REFUSED -- a solve that converges at 67 was being discarded for
+    #: want of seven iterations, and the refusal then dropped the field
+    #: onto explicit sub-stepping, which applies a few percent of the
+    #: transport. All three damping values reach the SAME fixed point
+    #: (median agreeing to 0.01 mmHg), so damping buys speed, not a
+    #: different answer, and 0.6 is kept for the anoxic-front stability
+    #: the 1.0 note records. Raising the cap costs nothing when the
+    #: solve converges early -- it is a bound, not a step count -- so it
+    #: is set with real headroom above the worst measured case.
+    MM_MAX_ITER = 200
     MM_TOL = 1.0e-6
     MM_DAMPING = 0.6
 
@@ -799,18 +839,62 @@ class SpatialField:
         is precisely the kind of number that looks plausible and is
         wrong, and the caller's explicit fallback is honest by
         comparison. Non-convergence is counted and logged.
+
+        WARM START. The field is re-solved every update, and between two
+        consecutive steps it barely moves -- cells crawl, a handful
+        divide or die -- so the previous answer is a far better start
+        than the arterial level, and on the 620 um block it cuts a
+        68-iteration solve to a few. The cold start is NOT merely slower
+        though: descending from arterial makes the approach one-sided,
+        which is what lets the residual be read as a convergence measure
+        rather than a possible sign-flipping wobble (see below). So the
+        warm start is treated as an OPTIMISATION ONLY -- if it fails to
+        converge, the cold arterial start is re-run before anything is
+        refused. A warm start can therefore cost time but can never
+        change the answer or turn a solvable field into a refusal.
+        """
+        cold = max((v for _idx, v in self.dirichlet), default=0.0)
+        n = int(np.prod(self.grid_size))
+        warm = np.asarray(self.concentration, dtype=np.float64).ravel()
+        # Only start from the previous field if it is one this solver
+        # could itself have produced: inside the maximum principle's own
+        # bound, and not the all-zero initial array (which would start
+        # the iteration at k = Vmax/Km everywhere, its stiffest point).
+        # The bound is checked with a tolerance because the field is
+        # stored in float32: a Dirichlet node written as exactly `cold`
+        # can read back a hair either side of it once widened to float64,
+        # and that must not disqualify an otherwise perfect warm start.
+        ceiling = float(cold) * (1.0 + 1e-6) + 1e-12
+        usable = (warm.size == n and bool(warm.any())
+                  and float(warm.min()) >= 0.0
+                  and float(warm.max()) <= ceiling)
+        if usable and self._mm_picard(warm.copy()):
+            return True
+        if usable:
+            self.mm_warm_restarts += 1
+        if self._mm_picard(np.full(n, float(cold), dtype=np.float64)):
+            return True
+
+        self.mm_nonconvergences += 1
+        _log.warning(
+            "Field '%s': Michaelis-Menten uptake did not converge in %d "
+            "iterations from the arterial start (residual %.3g > %.3g). "
+            "Refusing the last iterate and falling back to explicit "
+            "sub-stepping.",
+            self.name, self.MM_MAX_ITER, self.mm_residual, self.MM_TOL)
+        return False
+
+    def _mm_picard(self, c_flat: np.ndarray) -> bool:
+        """Run the damped Picard iteration from ``c_flat``. True if it
+        converged; the field is left holding the converged answer.
+
+        Split out of :meth:`_solve_steady_state_mm` only so the same
+        iteration can be run from a warm and then a cold start.
         """
         nx, ny, nz = self.grid_size
         n = nx * ny * nz
         ids = np.arange(n, dtype=np.int64).reshape(nx, ny, nz)
         base_uptake = list(self.uptake)
-
-        # Start from the arterial level rather than the current field:
-        # the iteration descends monotonically from above, so starting
-        # high makes the approach one-sided and the residual a genuine
-        # convergence measure rather than a sign-flipping wobble.
-        start = max((v for _idx, v in self.dirichlet), default=0.0)
-        c_flat = np.full(n, float(start), dtype=np.float64)
         k_prev = None
         self.mm_iterations = 0
         self.mm_residual = float("inf")
@@ -830,7 +914,19 @@ class SpatialField:
                 before = c_flat
                 if not self._solve_steady_state_linear():
                     return False
-                c_flat = np.asarray(
+                # .copy() IS LOAD-BEARING. The linear solve writes its
+                # result into self.concentration IN PLACE
+                # (`self.concentration[...] = ...`), so a view of that
+                # array would alias `before` on the next pass and make
+                # the residual identically zero -- a convergence test
+                # that cannot fail, reporting success on iteration 2
+                # with an unconverged field. Today the array is float32
+                # and the float64 asarray copies anyway, so the bug is
+                # latent rather than live; it would come alive the day
+                # anyone stores the field in float64, which is an
+                # ordinary thing to want in a solver. Copy explicitly so
+                # the correctness does not rest on the storage dtype.
+                c_flat = np.array(
                     self.concentration, dtype=np.float64).ravel()
                 self.mm_iterations = iteration
                 scale = max(float(np.max(np.abs(before))), 1e-12)
@@ -846,12 +942,9 @@ class SpatialField:
             self._lu = None
             self._lu_key = None
 
-        self.mm_nonconvergences += 1
-        _log.warning(
-            "Field '%s': Michaelis-Menten uptake did not converge in %d "
-            "iterations (residual %.3g > %.3g). Refusing the last iterate "
-            "and falling back to explicit sub-stepping.",
-            self.name, self.MM_MAX_ITER, self.mm_residual, self.MM_TOL)
+        # Counting and logging belong to the CALLER, not here: a warm
+        # start that fails and is then rescued by the cold start has not
+        # produced a bad field and must not be recorded as one.
         return False
 
     def _solve_steady_state(self) -> bool:
@@ -1338,16 +1431,52 @@ class SpatialModule(SimulationModule):
                     np.asarray(cap.end, dtype=float)
                     - np.asarray(cap.start, dtype=float)))
                 n_samples = max(2, int(np.ceil(length / step)) + 1)
+                landed = 0
                 for t in np.linspace(0.0, 1.0, n_samples):
                     pos = cap.get_position(t)
                     if oxygen is not None:
-                        oxygen.add_dirichlet(pos, float(cap.oxygen))
+                        landed += bool(oxygen.add_dirichlet(
+                            pos, float(cap.oxygen)))
                     if glucose is not None:
                         glucose.add_dirichlet(pos, float(cap.glucose))
                     if testosterone is not None and float(getattr(cap, 'testosterone', 0.0)) > 0.0:
                         testosterone.add_dirichlet(pos, float(cap.testosterone))
                     if lactate is not None:
                         lactate.add_dirichlet(pos, lactate_vessel)
+
+                # A VESSEL THAT MISSES THE GRID ENTIRELY PERFUSES
+                # NOTHING, and says so nowhere else: it is still in
+                # `capillaries`, still counted by the vascular module,
+                # still drawn, still on the Methods page. Every sample
+                # along it was skipped by _assemble_matrix, so the field
+                # loses that boundary condition; lose them all and the
+                # oxygen field relaxes to zero everywhere and every cell
+                # reads anoxic. MEASURED 2026-12-08: a 620 um block at a
+                # 600 um vessel pitch put both capillaries outside the
+                # box -- vessel jitter is a fraction of the PITCH, so at
+                # 600 um it is +/-72 um -- and the run came back 100%
+                # anoxic, which reads as a dramatic hypoxia result and
+                # is in fact unperfused tissue. Refusing is the only
+                # honest option: there is no answer to fall back to.
+                if oxygen is not None and not landed:
+                    raise RuntimeError(
+                        f"capillary {getattr(cap, 'capillary_id', '?')} runs "
+                        f"from "
+                        f"{np.asarray(cap.start).round(1).tolist()} to "
+                        f"{np.asarray(cap.end).round(1).tolist()}, which lies "
+                        f"outside the oxygen field's "
+                        f"{tuple(oxygen.grid_size)} grid at "
+                        f"{oxygen.resolution:g} um "
+                        f"({np.asarray(oxygen.grid_size) * oxygen.resolution} "
+                        f"um domain). Not one of its "
+                        f"{n_samples} samples landed in the grid, so it "
+                        f"supplies no voxel and the field is short a "
+                        f"boundary condition it is counted as having. "
+                        f"Either the vessel lattice is placing vessels "
+                        f"outside the tissue box -- vessel_jitter scales "
+                        f"with vessel_pitch, so a large pitch throws them "
+                        f"far -- or the spatial grid does not cover the "
+                        f"tissue.")
 
         # Cells consume: first-order uptake, k = q_volumetric / C_arterial.
         # See SpatialField.add_uptake for the derivation and for why the
