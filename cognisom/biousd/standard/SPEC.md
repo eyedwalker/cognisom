@@ -1,4 +1,4 @@
-# Bio-USD 0.4.0 — specification
+# Bio-USD 0.5.0 — specification
 
 Bio-USD is a convention for carrying a population of biological cells in an OpenUSD stage. It adds no prim types: cells are instances of a `UsdGeom.PointInstancer`, and their biology is a set of `varying` primvars on that instancer, one value per instance. Any OpenUSD tool draws it unmodified; an ontology-aware tool can join it to other data through the Cell Ontology term each cell may carry. Since 0.2.0 an optional codeless API schema, `BioCellAPI`, declares those primvars to tools that load its plugin; a file is conforming with or without it.
 
@@ -43,6 +43,8 @@ All are `varying` (one value per instance) and must have exactly as many values 
 | `bio:cell:volume` | `float[]` | no | — | ≥ 0 | Volume relative to the type's resting volume (1.0 = resting). The instance scale carries the absolute diameter in um. |
 | `bio:cell:oxygen` | `float[]` | no | mmHg | ≥ 0 | Partial pressure of oxygen at the cell. Arterial blood is about 100, normoxic tissue 40-60, hypoxic below about 10, anoxic below about 0.1. Absent, not 0.0, when the engine does not model oxygen. |
 | `bio:cell:mhc1` | `float[]` | no | — | ≥ 0 | Surface MHC class I relative to this cell type's unperturbed level (1.0 = unperturbed, 0.0 = none on the surface). The SURFACE level, not the transcript: under hypoxia the two move in OPPOSITE directions -- class I mRNA rises while the protein is degraded -- so only the surface says what a cytotoxic T cell can see. Absent, not 1.0, when unmodelled. |
+| `bio:cell:peptide` | `token[]` | no | — | — | The peptide whose presentation this cell is reported for, as a bare amino-acid sequence in one-letter code. The empty token means this cell presents none of it -- which is a measurement, not missing data, because a cell without the variant cannot display the neoantigen. A stage may report only one peptide per population; to carry several, author one population per peptide. |
+| `bio:cell:peptideOccupancy` | `float[]` | no | — | ≥ 0 | Share of this cell's surface MHC class I carrying the peptide named in bio:cell:peptide (1.0 = every molecule, 0.0 = none). Together with bio:cell:mhc1 this is what a T cell specific for that peptide can actually see: the two multiply, so a cell may be invisible either by losing class I from its surface or by loading little of this peptide onto what remains, and the pair distinguishes those. Absent, not 1.0, when unmodelled. |
 
 ## Vasculature (0.4.0)
 

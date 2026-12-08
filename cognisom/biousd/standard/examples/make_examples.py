@@ -23,6 +23,28 @@ except ImportError:                                # run as a plain script
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+#: The two peptides the engine predicted for the demo patient (SU2C
+#: SC_9184_T), with the affinities it predicted, reused here so the
+#: example numbers come from the shipped model rather than from
+#: nowhere. Occupancy is computed, never typed in: at 12.1 nM the
+#: Langmuir model saturates against its 50 nM reference and a carrier
+#: reads 1.0, while at 480.3 nM the same model gives 0.19 -- which is
+#: why one example carries the weak binder instead, so a consumer sees
+#: a graded value somewhere in the shipped corpus.
+TIGHT_PEPTIDE, TIGHT_IC50_NM = "YLVSCKITV", 12.1       # FBXL17
+LOOSE_PEPTIDE, LOOSE_IC50_NM = "MLENYRNLF", 480.3      # ZNF845
+
+
+def _occupancy(ic50_nm):
+    """Share of MHC-I carrying the peptide, from the engine's own model."""
+    try:
+        from ....engine.py.immune.mhc_loading import occupancy_from_ic50
+    except ImportError:                            # extracted, no engine
+        p, ref = 50.0, 50.0
+        theta = 1.0 / (1.0 + float(ic50_nm) / p)
+        return min(1.0, theta / (1.0 / (1.0 + ref / p)))
+    return float(occupancy_from_ic50(float(ic50_nm)))
+
 #: A few identities with their ontology terms, resolved by exact label.
 LINEAGES = (
     ("cancer", "NCIT:C2919", 14.0),        # prostatic adenocarcinoma cell
@@ -47,9 +69,11 @@ def _illustrative_po2(x, extent):
     return round(float(95.0 * np.exp(-depth / 150.0)), 2)
 
 
-def _cells(rng, n, extent, lesion_fraction=0.2):
+def _cells(rng, n, extent, lesion_fraction=0.2,
+           peptide=TIGHT_PEPTIDE, ic50_nm=TIGHT_IC50_NM):
     cells = []
     n_lesion = int(n * lesion_fraction)
+    occupied = _occupancy(ic50_nm)
     for i in range(n):
         if i < n_lesion:
             lineage, term, diameter = LINEAGES[0]
@@ -72,7 +96,19 @@ def _cells(rng, n, extent, lesion_fraction=0.2):
             # lower on a tumour cell); the numbers are a synthetic
             # example with a fixed seed, like the positions above.
             oxygen=_illustrative_po2(position[0], extent),
-            mhc1=0.45 if lineage == "cancer" else 1.0))
+            mhc1=0.45 if lineage == "cancer" else 1.0,
+            # The 0.5.0 pair. Three states appear, which is the point:
+            # a lesion cell that carries the variant names the peptide
+            # and reads the model's occupancy; a lesion cell that does
+            # not (3 in 5 here carry it, so the clone is subclonal for
+            # it, as the demo patient's are) names nothing; and no
+            # other lineage can display it at all. The empty token is a
+            # measurement, not a gap -- and mhc1 x occupancy is what a
+            # T cell specific for this peptide actually sees, which on
+            # a carrier here is 0.45 x occupancy, not 0.45.
+            **(dict(peptide=peptide, peptide_occupancy=occupied)
+               if lineage == "cancer" and (i % 5) < 3
+               else dict(peptide="", peptide_occupancy=0.0))))
     return cells
 
 
@@ -109,7 +145,8 @@ def main() -> int:
     #    in. Separate files would leave a consumer to re-register them,
     #    which is the whole reason the carriers were added.
     extent = 660.0
-    cells = _cells(rng, 1_200, extent)
+    cells = _cells(rng, 1_200, extent,
+                   peptide=LOOSE_PEPTIDE, ic50_nm=LOOSE_IC50_NM)
     vessels = [
         dict(id=i, type="capillary",
              start=(x, -extent / 2, 0.0), end=(x, extent / 2, 0.0),

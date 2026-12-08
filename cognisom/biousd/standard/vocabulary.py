@@ -33,7 +33,7 @@ from typing import Dict, Optional, Tuple
 
 #: Semantic version of the vocabulary. A stage records the version it
 #: was written to in its layer data as ``bio:version``.
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 #: The codeless applied API schema that declares the primvars below on a
 #: PointInstancer (since 0.2.0). Its identifier is what a file carries in
@@ -173,6 +173,25 @@ CELL_PRIMVARS: Tuple[Primvar, ...] = (
             "mRNA rises while the protein is degraded -- so only the "
             "surface says what a cytotoxic T cell can see. Absent, not "
             "1.0, when unmodelled.",
+            minimum=0.0),
+    Primvar("bio:cell:peptide", "token[]", False,
+            "The peptide whose presentation this cell is reported for, "
+            "as a bare amino-acid sequence in one-letter code. The "
+            "empty token means this cell presents none of it -- which "
+            "is a measurement, not missing data, because a cell without "
+            "the variant cannot display the neoantigen. A stage may "
+            "report only one peptide per population; to carry several, "
+            "author one population per peptide.",
+            minimum=None),
+    Primvar("bio:cell:peptideOccupancy", "float[]", False,
+            "Share of this cell's surface MHC class I carrying the "
+            "peptide named in bio:cell:peptide (1.0 = every molecule, "
+            "0.0 = none). Together with bio:cell:mhc1 this is what a T "
+            "cell specific for that peptide can actually see: the two "
+            "multiply, so a cell may be invisible either by losing "
+            "class I from its surface or by loading little of this "
+            "peptide onto what remains, and the pair distinguishes "
+            "those. Absent, not 1.0, when unmodelled.",
             minimum=0.0),
 )
 

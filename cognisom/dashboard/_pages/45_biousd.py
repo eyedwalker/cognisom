@@ -158,14 +158,29 @@ st.markdown(
     "joined to CZ CELLxGENE, the Human Cell Atlas and Tabula Sapiens, which "
     "annotate their cells with the same identifiers."
 )
+# The release numbers below are TYPED, not interpolated from
+# biousd.VERSION: "since 0.4.0 a stage can carry vessels" is a fact
+# about a release and stays true, whereas f"since {VERSION}" silently
+# re-attributed vessels and fields to 0.5.0 the moment the version
+# moved. Counts are still derived -- those do change.
 st.markdown(
-    f"Since **{biousd.VERSION}** a stage can also carry the cells' "
-    "*environment*: **blood vessels** as `BasisCurves` whose width is the "
-    "lumen diameter, and **sampled fields** — oxygen, glucose, lactate and "
+    "Since **0.4.0** a stage can also carry the cells' *environment*: "
+    "**blood vessels** as `BasisCurves` whose width is the lumen "
+    "diameter, and **sampled fields** — oxygen, glucose, lactate and "
     "the rest — as a grid of values with an explicit unit. Both are "
     "optional, and both state their units in the file rather than by "
     "convention, so a reader never has to guess whether a number is mmHg "
     "or a fraction."
+)
+st.markdown(
+    "**0.5.0** adds the pair a T cell actually reads: the **peptide** a "
+    "cell is displaying and the **share of its MHC class I** carrying "
+    "that peptide. They multiply with the surface class I level, so a "
+    "cell can be invisible either by shedding class I or by loading "
+    "little of that one peptide onto what remains — different biology, "
+    "and one number could not tell them apart. An empty peptide token "
+    "is a measurement, not a gap: a cell without the variant cannot "
+    "display the neoantigen."
 )
 st.caption(
     "It is the format Cognisom writes its simulations in: the ray-traced "
@@ -186,8 +201,9 @@ _n_optional = len(biousd.vocabulary.CELL_PRIMVARS) - _n_required
 st.markdown(
     f"**{_n_required}** primvars are required — an id and a coarse type. "
     f"**{_n_optional}** more are typed when present: ontology term, "
-    "cell-cycle phase, age, viability, relative volume, oxygen tension "
-    "and MHC-I surface level. Positions and diameters are in micrometres. "
+    "cell-cycle phase, age, viability, relative volume, oxygen tension, "
+    "MHC-I surface level, and the displayed peptide with its occupancy. "
+    "Positions and diameters are in micrometres. "
     "This block is a conforming file as it stands — the optional columns "
     "it leaves out are reported as warnings, not errors."
 )

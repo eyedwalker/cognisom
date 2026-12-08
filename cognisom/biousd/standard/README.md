@@ -1,7 +1,7 @@
 # Bio-USD
 
 **Biological cells on OpenUSD, as a convention anyone can write to.**
-Draft v0.4.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) (0.4.0 is not archived yet, so there is no version DOI for it; 0.2.0's is [10.5281/zenodo.23700359](https://doi.org/10.5281/zenodo.23700359))
+Draft v0.5.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) (0.5.0 is not archived yet, so there is no version DOI for it; 0.2.0's is [10.5281/zenodo.23700359](https://doi.org/10.5281/zenodo.23700359))
 
 A Bio-USD file is an ordinary OpenUSD stage. Cells are instances of a
 `PointInstancer`; what each cell *is* rides along as per-instance primvars.
@@ -14,7 +14,7 @@ annotate their 150 million cells with the same identifiers.
 ```
 #usda 1.0
 (
-    customLayerData = { string "bio:version" = "0.4.0" }
+    customLayerData = { string "bio:version" = "0.5.0" }
     defaultPrim = "Cells"
     metersPerUnit = 1e-06
     upAxis = "Y"
@@ -276,6 +276,25 @@ useful or a nuisance, and what is missing for your tool to read it.
 See [CITATION.cff](CITATION.cff). Please cite the version you wrote to.
 
 ## Changes
+
+**0.5.0** (2026-12-08)
+
+- **Which cells display a neoantigen, and how strongly.** Two optional
+  per-cell primvars: `bio:cell:peptide`, the sequence in one-letter code,
+  and `bio:cell:peptideOccupancy`, the share of that cell's surface class I
+  carrying it.
+- They are a **pair**, because what a cytotoxic T cell specific for one
+  peptide can see is `bio:cell:mhc1 * bio:cell:peptideOccupancy`. A cell
+  goes dark either by shedding class I from its surface or by loading
+  little of that peptide onto what remains; those are different biology,
+  and one number cannot tell them apart.
+- **The empty token is a measurement, not missing data.** A cell that
+  lacks the variant presents none of the neoantigen, and saying so is what
+  separates the carriers from the rest in space. That is distinct from the
+  primvar being *absent*, which means presentation was never modelled. A
+  writer must not conflate them, and a reader must not treat `""` as a gap.
+- One peptide per population, since a primvar carries one value per
+  instance. To report several, author one population per peptide.
 
 **0.4.0** (2026-12-08)
 

@@ -105,6 +105,21 @@ def _two_frames(immune=True, cancer=True):
     return [_snapshot(0.5 * k, cells, imm) for k in range(2)]
 
 
+#: The demo patient's strongest predicted binder, at the affinity the
+#: engine predicts for it (FBXL17 D606V on HLA-A*02:01). Named so the
+#: writer authors the 0.5.0 pair: the Cognisom writer will not guess a
+#: peptide, because an unnamed peptide is a question, not "none".
+TARGET, TARGET_NM = "YLVSCKITV", 12.1
+
+
+class _Pres:
+    """Enough of an MHCPresentation for the writer to resolve occupancy."""
+
+    def __init__(self, seq=TARGET, ic50=TARGET_NM):
+        self.peptide = type("_P", (), {"sequence": seq})()
+        self.ic50_nm = ic50
+
+
 class _Cell:
     def __init__(self, i, p, name="Prostatic adenocarcinoma cell", cell_type="cancer"):
         self.position = tuple(map(float, p))
@@ -113,12 +128,13 @@ class _Cell:
         self.volume = 1.0
         self.cell_id = i
         self.name = name
-        # 0.3.0 state. These fixtures stand for a COMPLETE stage, and
-        # the tests below assert an exact finding list, so without them
-        # every assertion reads two primvar.optional warnings about
-        # primvars the test is not examining.
+        # The optional state primvars. These fixtures stand for a
+        # COMPLETE stage, and the tests below assert an exact finding
+        # list, so without them every assertion reads primvar.optional
+        # warnings about primvars the test is not examining.
         self.oxygen = 0.21
         self.mhc1_surface = 0.6
+        self.mhc1_displayed_peptides = [_Pres()]
 
 
 def _cells(n=20, **kw):
@@ -192,7 +208,7 @@ def test_write_run_claims_the_ontology_usage_only_when_a_cell_asserts_a_term(tmp
 
 def test_a_write_cells_stage_applies_the_api_and_claims_the_profile(tmp_path):
     path = str(tmp_path / "still.usdc")
-    result = write_cells(path, _cells())
+    result = write_cells(path, _cells(), peptide=TARGET)
     assert result.api_applied and result.claims_prim == "/World"
     assert "BioCellAPI applied, profile claims on /World" in result.describe()
     stage = Usd.Stage.Open(path)
@@ -208,7 +224,8 @@ def test_a_write_cells_stage_applies_the_api_and_claims_the_profile(tmp_path):
 
 def test_write_cells_claims_the_ontology_usage_only_when_a_cell_asserts_a_term(tmp_path):
     path = str(tmp_path / "invented.usdc")
-    result = write_cells(path, _cells(4, name="Entirely Invented Cell", cell_type="normal"))
+    result = write_cells(path, _cells(4, name="Entirely Invented Cell",
+                                 cell_type="normal"), peptide=TARGET)
     assert result.unmapped == ["Entirely Invented Cell"]
     assert result.api_applied and result.claims_prim == "/World"
     stage = Usd.Stage.Open(path)
@@ -259,8 +276,11 @@ class _C:
         self.position = (float(i) * 20.0, 0.0, 0.0); self.cell_type = "cancer"
         self.scale_um = 12.0; self.volume = 1.0; self.cell_id = i
         self.name = "Prostatic adenocarcinoma cell"
-        self.oxygen = 0.21; self.mhc1_surface = 0.6   # 0.3.0 state
-result = write_cells(PATH, [_C(i) for i in range(5)])
+        self.oxygen = 0.21; self.mhc1_surface = 0.6   # the optional state
+        self.mhc1_displayed_peptides = [
+            type("_Pres", (), dict(peptide=type("_P", (), {"sequence": "YLVSCKITV"})(),
+                                   ic50_nm=12.1))()]
+result = write_cells(PATH, [_C(i) for i in range(5)], peptide="YLVSCKITV")
 stage = Usd.Stage.Open(PATH)
 prim = stage.GetPrimAtPath("/World/Cells")
 phase = prim.GetAttribute("primvars:bio:cell:phase")

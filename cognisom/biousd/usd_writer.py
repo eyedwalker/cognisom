@@ -312,6 +312,55 @@ def _resolved_mhc1_surface(cell: Any) -> Optional[float]:
     return None if value is None else max(0.0, value)
 
 
+def _peptide_sequence_of(presentation: Any) -> str:
+    """The bare sequence on an MHCPresentation, however it is nested.
+
+    ``MHCPresentation.peptide`` is a ``Peptide`` object with a
+    ``sequence``, but the same field is a plain string on the dashboard's
+    dicts and on anything round-tripped through JSON. Read both rather
+    than requiring one shape.
+    """
+    pep = getattr(presentation, "peptide", presentation)
+    seq = getattr(pep, "sequence", pep)
+    return str(seq or "").strip().upper()
+
+
+def _resolved_peptide_occupancy(
+        cell: Any, peptide: str) -> Tuple[str, float]:
+    """How much of this cell's class I carries ``peptide``.
+
+    Returns ``(token, occupancy)``. A cell that displays the peptide
+    gets its sequence and the occupancy its predicted affinity implies;
+    a cell that does not gets ``("", 0.0)``.
+
+    THE EMPTY TOKEN IS A MEASUREMENT. A cancer cell without the variant,
+    or a normal cell, genuinely presents none of a neoantigen, and that
+    is the single most useful thing this primvar can say: it separates
+    the carriers from the rest in space. It is NOT the same as the
+    primvar being absent, which means the engine did not model peptide
+    presentation at all.
+
+    Occupancy comes from the same ``occupancy_from_ic50`` the kill path
+    uses, so a viewer and the simulation agree about what a T cell sees
+    rather than each deriving it. Its magnitude is a bounded choice --
+    see cognisom/validation/occupancy_calibrated_against_tesla.
+    """
+    from cognisom.engine.py.immune.mhc_loading import occupancy_from_ic50
+
+    want = str(peptide or "").strip().upper()
+    if not want:
+        return "", 0.0
+    for pres in getattr(cell, "mhc1_displayed_peptides", None) or ():
+        if _peptide_sequence_of(pres) != want:
+            continue
+        ic50 = _finite(getattr(pres, "ic50_nm", None))
+        # A presentation with no affinity scores 1.0, matching
+        # occupancy_from_ic50's own contract: a missing prediction must
+        # not be read as a weak one.
+        return want, float(occupancy_from_ic50(ic50))
+    return "", 0.0
+
+
 def _resolved_diameter_of(cell: Any) -> Tuple[float, str]:
     """The diameter a cell is drawn at and where it came from: its own
     ``scale_um`` if it carries one; else the library's size for its
@@ -603,7 +652,8 @@ def write_cells(path: str, cells: Sequence[Any], *,
                 lod: bool = False,
                 lod_pixels: float = 1000.0,
                 colour_by: Optional[str] = None,
-                colour_range: Optional[Tuple[float, float]] = None
+                colour_range: Optional[Tuple[float, float]] = None,
+                peptide: Optional[str] = None
                 ) -> WriteResult:
     """Author ``cells`` as one PointInstancer and return what it cost.
 
@@ -823,6 +873,23 @@ def write_cells(path: str, cells: Sequence[Any], *,
                 Vt.FloatArray.FromNumpy(np.array(mhc1, dtype="float32")))
     else:
         result.state_absent += ("bio:cell:mhc1",)
+
+    # One named peptide per stage, because a primvar carries one value
+    # per instance: several peptides means several populations, which
+    # the vocabulary says outright. Authored only when a caller names
+    # one -- an unnamed peptide is not "no peptide", it is a question
+    # nobody asked, and authoring a column of empty tokens would assert
+    # that no cell presents anything.
+    if peptide:
+        pairs = [_resolved_peptide_occupancy(c, peptide) for c in cells]
+        primvar("bio:cell:peptide", Sdf.ValueTypeNames.TokenArray,
+                Vt.TokenArray([t for t, _ in pairs]))
+        primvar("bio:cell:peptideOccupancy", Sdf.ValueTypeNames.FloatArray,
+                Vt.FloatArray.FromNumpy(
+                    np.array([o for _, o in pairs], dtype="float32")))
+    else:
+        result.state_absent += ("bio:cell:peptide",
+                                "bio:cell:peptideOccupancy")
 
     # What kind of cell this is, in a vocabulary someone else reads.
     terms, missing = [], set()

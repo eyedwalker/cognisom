@@ -5,7 +5,7 @@
 
 class "BioCellAPI" (
     customData = {
-        string userDocBrief = "A population of biological cells carried by a PointInstancer (Bio-USD 0.4.0)."
+        string userDocBrief = "A population of biological cells carried by a PointInstancer (Bio-USD 0.5.0)."
     }
 )
 {
@@ -45,6 +45,18 @@ class "BioCellAPI" (
         }
         interpolation = "varying"
     )
+    token[] primvars:bio:cell:peptide (
+        customData = {
+            string userDocBrief = "The peptide whose presentation this cell is reported for, as a bare amino-acid sequence in one-letter code."
+        }
+        interpolation = "varying"
+    )
+    float[] primvars:bio:cell:peptideOccupancy (
+        customData = {
+            string userDocBrief = "Share of this cell's surface MHC class I carrying the peptide named in bio:cell:peptide (1.0 = every molecule, 0.0 = none)."
+        }
+        interpolation = "varying"
+    )
     token[] primvars:bio:cell:phase (
         allowedTokens = ["G0", "G1", "S", "G2", "M"]
         customData = {
@@ -69,7 +81,7 @@ class "BioCellAPI" (
 
 class "BioVesselAPI" (
     customData = {
-        string userDocBrief = "A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.4.0)."
+        string userDocBrief = "A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.5.0)."
     }
 )
 {
@@ -108,7 +120,7 @@ class "BioVesselAPI" (
 
 class "BioFieldAPI" (
     customData = {
-        string userDocBrief = "A sampled scalar field (Bio-USD 0.4.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values."
+        string userDocBrief = "A sampled scalar field (Bio-USD 0.5.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values."
     }
 )
 {
