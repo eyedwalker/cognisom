@@ -39,7 +39,14 @@ _CACHE_DIR = Path(os.environ.get(
 
 @dataclass
 class PeptideMHCStructure:
-    """Result of peptide-MHC structure building."""
+    """Result of peptide-MHC structure building.
+
+    ``peptide`` is the peptide this structure was REQUESTED for.
+    ``coordinates_peptide`` is the peptide whose atoms are actually in
+    ``pdb_text``. They are the same thing only when
+    ``peptide_is_modelled`` -- which the template path never is, because
+    a template is served unchanged.
+    """
     pdb_text: str
     method: str                       # "rcsb_template" | "alphafold2_multimer"
     template_pdb_id: Optional[str] = None
@@ -53,44 +60,128 @@ class PeptideMHCStructure:
     binding_affinity_nm: float = 0.0
     source_gene: str = ""
     mutation: str = ""
+    #: The peptide the coordinates contain. For a template that is the
+    #: crystal's own ligand, NOT the neoantigen asked for.
+    coordinates_peptide: str = ""
+    #: Whether ``pdb_text`` is a structure OF ``peptide``.
+    #:
+    #: THE FIELD THIS CLASS EXISTS TO CARRY. ``_fetch_template`` returns
+    #: the deposited file unchanged -- nothing here threads a sequence
+    #: into a groove -- so for method "rcsb_template" the atoms belong to
+    #: whatever peptide the depositors crystallised. Three dashboard
+    #: pages captioned that chain "Neoantigen peptide" and put a red
+    #: marker on residue ``mutation_residue_index + 1`` of it, so a
+    #: viewer was shown HTLV-1 Tax atoms labelled as a patient's
+    #: neoantigen, with a mutation marked on a Tax residue. Any caller
+    #: that names the peptide on screen, or marks the mutation, must
+    #: branch on this.
+    peptide_is_modelled: bool = False
+
+    @property
+    def shows_a_different_peptide(self) -> bool:
+        """True when the coordinates are some other peptide's."""
+        return bool(self.coordinates_peptide) and not self.peptide_is_modelled
 
 
 # ═══════════════════════════════════════════════════════════════════════
 # HLA ALLELE → PDB TEMPLATE MAPPING
 # ═══════════════════════════════════════════════════════════════════════
-# Curated crystal structures with peptides bound in the MHC groove.
-# Selected for resolution, completeness, and allele coverage.
+# EVERY FIELD BELOW IS READ OFF THE DEPOSITED FILE, and a test re-reads
+# them (tests/test_the_structure_shows_whose_peptide_it_is.py; the live
+# re-fetch is marked `network`).
+#
+# WHY THAT IS SPELLED OUT. The first version of this table was not read
+# off anything. Audited against the deposited files on 2026-12-08, nine
+# of its thirteen entries disagreed with the structure they named:
+#
+#   * eight recorded a peptide the file does not contain at all. 1HHK was
+#     recorded as influenza M1 GILGFVFTL; its chain C is HTLV-1 Tax
+#     LLFGYPVYV. 3RL1 was Nef; it is HIV RT. 1X7Q was EBV EBNA3B; it is
+#     SARS nucleocapsid. 5EO1 was CMV pp65; it is RL9. 1AGB was EBV
+#     EBNA3A; it is HIV-1 gag. 1A1M was HIV Nef; it is TPYDINQML.
+#   * two named a peptide chain that is not the peptide. 4NQX's chain C
+#     is a second copy of the heavy chain -- the six peptide copies are
+#     chains M-R -- and 1XR8 has no chain P at all.
+#   * two were the wrong ALLELE. 3I6G was keyed to HLA-A*24:02 and is an
+#     A*02:01 structure; 1A1M was keyed to B*35:01 and is B*53:01. Both
+#     are deleted rather than re-keyed: a near neighbour is not the
+#     allele, and the builder's "no template for this allele" path is
+#     the honest answer.
+#   * HLA-C*07:01 pointed at 5VGE, which is C*07:02. Deleted for the
+#     same reason; C*07:02 keeps it.
+#   * eleven of thirteen resolutions were wrong, mostly optimistically.
+#
+# A table like that is worse than an empty one, because the viewer
+# believed it. See PeptideMHCStructure.peptide_is_modelled.
+#
+# Fields: pdb_id, the chain ids as the file assigns them, the peptide
+# the file actually contains, and the deposited resolution in Angstroms.
+# `description` paraphrases the entry's own COMPND molecule name and
+# nothing further.
 
 HLA_TEMPLATES: Dict[str, Dict] = {
     # HLA-A alleles
-    "HLA-A*02:01": {"pdb_id": "1HHK", "peptide_chain": "C", "resolution": 2.50,
-                     "peptide": "GILGFVFTL", "description": "Influenza M1 58-66"},
-    "HLA-A*01:01": {"pdb_id": "4NQX", "peptide_chain": "C", "resolution": 1.73,
-                     "peptide": "EVDPIGHLY", "description": "MAGE-A1"},
-    "HLA-A*03:01": {"pdb_id": "3RL1", "peptide_chain": "C", "resolution": 1.40,
-                     "peptide": "KLIETYFSK", "description": "Nef peptide"},
-    "HLA-A*11:01": {"pdb_id": "1X7Q", "peptide_chain": "C", "resolution": 1.50,
-                     "peptide": "AIMPARFYPK", "description": "EBV EBNA3B"},
-    "HLA-A*24:02": {"pdb_id": "3I6G", "peptide_chain": "C", "resolution": 2.10,
-                     "peptide": "RFPLTFGWCF", "description": "HIV Nef"},
+    "HLA-A*02:01": {"pdb_id": "1HHK", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-A*0201",
+                    "peptide_chain": "C", "resolution": 2.50,
+                    "peptide": "LLFGYPVYV",
+                    "description": "HTLV-1 Tax 11-19"},
+    "HLA-A*01:01": {"pdb_id": "4NQX", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA A*0101",
+                    "peptide_chain": "M", "resolution": 2.00,
+                    "peptide": "CTELKLNDY",
+                    "description": "NP44-S7N mutant peptide"},
+    "HLA-A*03:01": {"pdb_id": "3RL1", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-A*0301",
+                    "peptide_chain": "C", "resolution": 2.00,
+                    "peptide": "AIFQSSMTK",
+                    "description": "HIV-1 RT-derived peptide RT313"},
+    "HLA-A*11:01": {"pdb_id": "1X7Q", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-A*1101",
+                    "peptide_chain": "C", "resolution": 1.45,
+                    "peptide": "KTFPPTEPK",
+                    "description": "SARS nucleocapsid peptide"},
     # HLA-B alleles
-    "HLA-B*07:02": {"pdb_id": "5EO1", "peptide_chain": "C", "resolution": 1.80,
-                     "peptide": "RPHERNGFTVL", "description": "CMV pp65"},
-    "HLA-B*08:01": {"pdb_id": "1AGB", "peptide_chain": "C", "resolution": 2.50,
-                     "peptide": "FLRGRAYGL", "description": "EBV EBNA3A"},
-    "HLA-B*15:01": {"pdb_id": "1XR8", "peptide_chain": "P", "resolution": 1.50,
-                     "peptide": "LEKARGSTY", "description": "Self-peptide"},
-    "HLA-B*35:01": {"pdb_id": "1A1M", "peptide_chain": "C", "resolution": 2.00,
-                     "peptide": "EPLPQGQLTAY", "description": "HIV Nef"},
-    "HLA-B*44:02": {"pdb_id": "1M6O", "peptide_chain": "C", "resolution": 1.70,
-                     "peptide": "EEFGRAFSF", "description": "ABCD3"},
+    "HLA-B*07:02": {"pdb_id": "5EO1", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA B*0702",
+                    "peptide_chain": "C", "resolution": 1.85,
+                    "peptide": "RPMTYKGAL",
+                    "description": "RL9 peptide"},
+    "HLA-B*08:01": {"pdb_id": "1AGB", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "B*0801",
+                    "peptide_chain": "C", "resolution": 2.20,
+                    "peptide": "GGRKKYKL",
+                    "description": "HIV-1 gag peptide, 3R mutant"},
+    "HLA-B*15:01": {"pdb_id": "1XR8", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-B*1501",
+                    "peptide_chain": "C", "resolution": 2.30,
+                    "peptide": "LEKARGSTY",
+                    "description": "EBV EBNA-3 peptide"},
+    "HLA-B*44:02": {"pdb_id": "1M6O", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "B*4402",
+                    "peptide_chain": "C", "resolution": 1.60,
+                    "peptide": "EEFGRAFSF",
+                    "description": "HLA-DPA*02:01-derived peptide"},
     # HLA-C alleles
-    "HLA-C*07:01": {"pdb_id": "5VGE", "peptide_chain": "C", "resolution": 2.30,
-                     "peptide": "RYRPGTVAL", "description": "Self-peptide"},
-    "HLA-C*07:02": {"pdb_id": "5VGE", "peptide_chain": "C", "resolution": 2.30,
-                     "peptide": "RYRPGTVAL", "description": "Self-peptide"},
-    "HLA-C*04:01": {"pdb_id": "1QQD", "peptide_chain": "C", "resolution": 2.60,
-                     "peptide": "QYDDAVYKL", "description": "p53 peptide"},
+    "HLA-C*07:02": {"pdb_id": "5VGE", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-C*07:02",
+                    "peptide_chain": "C", "resolution": 2.60,
+                    "peptide": "RYRPGTVAL",
+                    "description": "RYR peptide"},
+    "HLA-C*04:01": {"pdb_id": "1QQD", "mhc_chain": "A", "b2m_chain": "B",
+                    "allele_in_file": "HLA-CW4",
+                    "peptide_chain": "C", "resolution": 2.70,
+                    "peptide": "QYDDAVYKL",
+                    "description": "HLA-Cw4-specific peptide"},
+}
+
+#: Alleles deliberately NOT given a template, with the entry that used to
+#: be claimed for them. Kept so the deletion is a recorded decision rather
+#: than an absence someone re-fills from memory.
+TEMPLATES_WITHDRAWN: Dict[str, str] = {
+    "HLA-A*24:02": "3I6G is an HLA-A*02:01 structure, not A*24:02",
+    "HLA-B*35:01": "1A1M is HLA-B*53:01, not B*35:01",
+    "HLA-C*07:01": "5VGE is HLA-C*07:02, not C*07:01",
 }
 
 
@@ -134,9 +225,14 @@ class TargetStructureBuilder:
                 template_pdb_id=template["pdb_id"],
                 hla_allele=hla,
                 peptide=peptide,
+                # The file is served unchanged, so the atoms are the
+                # crystal's own ligand. Recorded, not implied.
+                coordinates_peptide=template.get("peptide", ""),
+                peptide_is_modelled=False,
                 wild_type_peptide=neoantigen.wild_type_peptide,
                 mutation_residue_index=neoantigen.mutation_position_in_peptide,
-                mhc_chain_ids=["A", "B"],
+                mhc_chain_ids=[template.get("mhc_chain", "A"),
+                               template.get("b2m_chain", "B")],
                 peptide_chain_id=template.get("peptide_chain", "C"),
                 confidence=template.get("resolution"),
                 binding_affinity_nm=neoantigen.binding_affinity_nm,
@@ -291,6 +387,8 @@ class TargetStructureBuilder:
                     method="alphafold2_multimer",
                     hla_allele=hla_allele,
                     peptide=peptide,
+                    coordinates_peptide=peptide,
+                    peptide_is_modelled=True,
                     mhc_chain_ids=["A", "B"],
                     peptide_chain_id="C",
                 )
@@ -322,6 +420,8 @@ class TargetStructureBuilder:
                     method="alphafold2_multimer",
                     hla_allele=hla_allele,
                     peptide=peptide,
+                    coordinates_peptide=peptide,
+                    peptide_is_modelled=True,
                     mhc_chain_ids=["A", "B"],
                     peptide_chain_id="C",
                     confidence=confidence,
@@ -378,6 +478,10 @@ class TargetStructureBuilder:
             method="peptide_only",
             hla_allele=neoantigen.best_hla_allele,
             peptide=peptide,
+            # An extended chain of THIS peptide: crude, but it is the
+            # right molecule, which the template is not.
+            coordinates_peptide=peptide,
+            peptide_is_modelled=True,
             wild_type_peptide=neoantigen.wild_type_peptide,
             mutation_residue_index=neoantigen.mutation_position_in_peptide,
             mhc_chain_ids=[],

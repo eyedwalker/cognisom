@@ -421,89 +421,19 @@ if viz_candidates:
         if structure:
             import streamlit.components.v1 as components
 
-            # Info banner
-            method_label = {
-                "rcsb_template": f"RCSB PDB template ({structure.template_pdb_id}, {structure.confidence}A resolution)",
-                "alphafold2_multimer": f"AlphaFold2-Multimer prediction (pLDDT: {structure.confidence:.0f})" if structure.confidence else "AlphaFold2-Multimer prediction",
-                "peptide_only": "Extended peptide (no MHC structure available)",
-            }.get(structure.method, structure.method)
+            from cognisom.visualization import pmhc_viewer
 
-            st.info(f"Structure source: **{method_label}**")
+            # Every claim about this picture is made by pmhc_viewer, from
+            # the structure, because the template path serves the
+            # deposited file unchanged: the groove on screen may hold the
+            # crystal's own peptide rather than this patient's.
+            level, text = pmhc_viewer.banner(structure)
+            (st.warning if level == "warning" else st.info)(text)
 
-            # 3Dmol.js viewer with chain-specific styling
-            pdb_escaped = structure.pdb_text.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
-
-            peptide_chain = structure.peptide_chain_id
-            mut_pos = selected_neo.mutation_position_in_peptide
-
-            viewer_html = f"""
-            <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
-            <div id="pmhc-viewer" style="width: 100%; height: 550px;
-                 border-radius: 12px; overflow: hidden;
-                 border: 1px solid rgba(128,128,128,0.2);
-                 background: #0a0a2e;"></div>
-            <script>
-            (function() {{
-                var viewer = $3Dmol.createViewer("pmhc-viewer", {{
-                    backgroundColor: "0x0a0a2e"
-                }});
-
-                var pdbData = `{pdb_escaped}`;
-                viewer.addModel(pdbData, "pdb");
-
-                // MHC heavy chain (A) — semi-transparent surface
-                viewer.setStyle({{chain: "A"}}, {{
-                    cartoon: {{color: "0xcccccc", opacity: 0.6}}
-                }});
-                viewer.addSurface($3Dmol.SurfaceType.VDW, {{
-                    opacity: 0.15,
-                    color: "0xdddddd"
-                }}, {{chain: "A"}});
-
-                // Beta-2-microglobulin (B) — transparent ribbon
-                viewer.setStyle({{chain: "B"}}, {{
-                    cartoon: {{color: "0x6366f1", opacity: 0.3}}
-                }});
-
-                // Peptide chain — ball-and-stick, prominent
-                viewer.setStyle({{chain: "{peptide_chain}"}}, {{
-                    stick: {{radius: 0.25, colorscheme: "Jmol"}},
-                    sphere: {{radius: 0.5, colorscheme: "Jmol"}}
-                }});
-
-                // Highlight mutation position (red sphere)
-                viewer.addStyle(
-                    {{chain: "{peptide_chain}", resi: {mut_pos + 1}}},
-                    {{sphere: {{radius: 0.8, color: "0xff4444"}}}}
-                );
-
-                // Label the mutation
-                viewer.addLabel("{selected_neo.source_gene} {selected_neo.mutation}", {{
-                    position: {{x: 0, y: 0, z: 0}},
-                    backgroundColor: "0xff4444",
-                    backgroundOpacity: 0.8,
-                    fontColor: "white",
-                    fontSize: 14,
-                    showBackground: true
-                }}, {{chain: "{peptide_chain}", resi: {mut_pos + 1}}});
-
-                // Other chains (D, E, F...) — hide or de-emphasize
-                var allChains = "DEFGHIJKLMNOPQRSTUVWXYZ";
-                for (var i = 0; i < allChains.length; i++) {{
-                    viewer.setStyle({{chain: allChains[i]}}, {{
-                        cartoon: {{color: "0x444444", opacity: 0.15}}
-                    }});
-                }}
-
-                // Zoom to peptide
-                viewer.zoomTo({{chain: "{peptide_chain}"}}, 800);
-                viewer.spin("y", 0.3);
-                viewer.render();
-            }})();
-            </script>
-            """
-
-            components.html(viewer_html, height=570)
+            components.html(
+                pmhc_viewer.viewer_html(structure, element_id="pmhc-viewer",
+                                        height=550),
+                height=570)
 
             # Annotation below viewer
             ann_col1, ann_col2, ann_col3, ann_col4 = st.columns(4)
@@ -512,12 +442,7 @@ if viz_candidates:
             ann_col3.metric("Binding (IC50)", f"{selected_neo.binding_affinity_nm:.1f} nM")
             ann_col4.metric("Agretopicity", f"{selected_neo.agretopicity:.2f}")
 
-            st.caption(
-                f"Chain A (gray surface): MHC-I heavy chain | "
-                f"Chain B (purple ribbon): Beta-2-microglobulin | "
-                f"Chain {peptide_chain} (colored atoms): Neoantigen peptide | "
-                f"Red sphere: Mutation site ({selected_neo.mutation})"
-            )
+            st.caption(pmhc_viewer.caption(structure))
 else:
     st.info("No binding peptides available for visualization.")
 
