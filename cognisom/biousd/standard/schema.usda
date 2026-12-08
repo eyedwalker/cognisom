@@ -1,6 +1,6 @@
 #usda 1.0
 (
-    "Bio-USD 0.2.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
+    "Bio-USD 0.4.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
     subLayers = [
         @usd/schema.usda@
     ]
@@ -18,7 +18,7 @@ over "GLOBAL" (
 
 class "BioCellAPI" (
     inherits = </APISchemaBase>
-    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.2.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
+    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.4.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["PointInstancer"]
@@ -57,5 +57,83 @@ class "BioCellAPI" (
     float[] primvars:bio:cell:volume (
         doc = """Volume relative to the type's resting volume (1.0 = resting). The instance scale carries the absolute diameter in um. Minimum 0. Optional; when present it must have this type and one value per instance."""
         interpolation = "varying"
+    )
+    float[] primvars:bio:cell:oxygen (
+        doc = """Partial pressure of oxygen at the cell. Arterial blood is about 100, normoxic tissue 40-60, hypoxic below about 10, anoxic below about 0.1. Absent, not 0.0, when the engine does not model oxygen. Units: mmHg. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "varying"
+    )
+    float[] primvars:bio:cell:mhc1 (
+        doc = """Surface MHC class I relative to this cell type's unperturbed level (1.0 = unperturbed, 0.0 = none on the surface). The SURFACE level, not the transcript: under hypoxia the two move in OPPOSITE directions -- class I mRNA rises while the protein is degraded -- so only the surface says what a cytotoxic T cell can see. Absent, not 1.0, when unmodelled. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "varying"
+    )
+}
+
+
+class "BioVesselAPI" (
+    inherits = </APISchemaBase>
+    doc = """A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.4.0). `points` and `curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER in micrometres; the properties here are per-vessel, interpolation 'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for conformance: primvars:bio:vessel:id, primvars:bio:vessel:type. Generated from vocabulary.py; do not edit."""
+    customData = {
+        token apiSchemaType = "singleApply"
+        token[] apiSchemaCanOnlyApplyTo = ["BasisCurves"]
+        dictionary extraPlugInfo = {
+            string[] impliesCapabilities = ["biousd.vasculature"]
+        }
+    }
+)
+{
+    int[] primvars:bio:vessel:id (
+        doc = """Stable identifier, unique within the carrier. Required for Bio-USD conformance."""
+        interpolation = "uniform"
+    )
+    token[] primvars:bio:vessel:type (
+        allowedTokens = ["capillary", "arteriole", "venule", "sinusoid", "lymphatic"]
+        doc = """Vessel lineage. Required for Bio-USD conformance."""
+        interpolation = "uniform"
+    )
+    float[] primvars:bio:vessel:oxygen (
+        doc = """Partial pressure of oxygen IN THE LUMEN -- the value the vessel supplies to the tissue, not what the tissue around it has reached. Arterial blood is about 100, a capillary 60-100, a venule 30-40. Same unit as bio:cell:oxygen, and for the same reason. Units: mmHg. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "uniform"
+    )
+    float[] primvars:bio:vessel:flow (
+        doc = """Centreline flow velocity. A perfused capillary runs at roughly 0.5-1; zero means a vessel that is present and carrying nothing, which is a tumour-vasculature state and not the same as a vessel that is absent. Units: mm/s. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "uniform"
+    )
+    float[] primvars:bio:vessel:exchangeRadius (
+        doc = """Krogh radius: the radial distance over which this vessel supplies tissue. A consumer can draw the supplied territory from this without re-deriving it. Units: um. Minimum 0. Optional; when present it must have this type and one value per instance."""
+        interpolation = "uniform"
+    )
+}
+
+
+class "BioFieldAPI" (
+    inherits = </APISchemaBase>
+    doc = """A sampled scalar field (Bio-USD 0.4.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values. `bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and `bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and not a renderable volume; a consumer that wants to render it resamples it. Required for conformance: bio:field:name, bio:field:units, bio:field:gridSize, bio:field:origin, bio:field:spacing, bio:field:values. Generated from vocabulary.py; do not edit."""
+    customData = {
+        token apiSchemaType = "singleApply"
+        token[] apiSchemaCanOnlyApplyTo = ["Scope"]
+        dictionary extraPlugInfo = {
+            string[] impliesCapabilities = ["biousd.fields"]
+        }
+    }
+)
+{
+    token bio:field:name (
+        doc = """What the field is a concentration of: a solute, a gas or a signal. Free, because a vocabulary of every biological species is not a thing this standard can close. Required for Bio-USD conformance."""
+    )
+    token bio:field:units (
+        allowedTokens = ["mmHg", "mM", "uM", "nM", "pM", "ng/mL", "dimensionless"]
+        doc = """Unit of every value. A closed set: see FIELD_UNITS. Required for Bio-USD conformance."""
+    )
+    int3 bio:field:gridSize (
+        doc = """Voxel counts (nx, ny, nz). `values` must hold exactly nx*ny*nz entries. Required for Bio-USD conformance."""
+    )
+    float3 bio:field:origin (
+        doc = """THE CENTRE of voxel (0, 0, 0), in the stage's own coordinates. The centre and not the corner, because that is what an interpolating reader needs and the difference is half a voxel of silent offset. Units: um. Required for Bio-USD conformance."""
+    )
+    float3 bio:field:spacing (
+        doc = """Voxel pitch along each axis. May differ per axis. Units: um. Required for Bio-USD conformance."""
+    )
+    float[] bio:field:values (
+        doc = """The samples, X FASTEST: index = i + nx*(j + ny*k). Stated because the alternative convention is equally common and a grid read the other way round looks like a field, not like an error. Required for Bio-USD conformance."""
     )
 }

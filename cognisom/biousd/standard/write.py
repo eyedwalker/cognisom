@@ -27,13 +27,26 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
-from .api_schema import apply_api
+from .api_schema import apply_api, apply_field_api, apply_vessel_api
 from .profiles import write_claims
 from .vocabulary import (
-    CELL_PHASES, CELL_PRIMVARS, CELL_TYPES, METERS_PER_UNIT, VERSION, is_curie)
+    CELL_PHASES, CELL_PRIMVARS, CELL_TYPES, FIELD_ATTRS, FIELD_UNITS,
+    METERS_PER_UNIT, VERSION, VESSEL_PRIMVARS, VESSEL_TYPES, is_curie)
 
 DEFAULT_INSTANCER = "/World/Cells"
 DEFAULT_PROTOTYPE = "/Prototypes/cell"
+DEFAULT_VESSELS = "/World/Vasculature"
+
+#: An upper bound on a lumen pO2 this writer will author, mmHg. Pure
+#: oxygen at one atmosphere is 760, so anything past it is a unit error.
+#: There is deliberately NO matching lower guard: a vessel at 0 mmHg is
+#: a collapsed or unperfused one, which is a finding a tumour model must
+#: be able to state. That asymmetry is why the unit conversion lives at
+#: the ENGINE boundary (see cognisom/biousd/usd_writer.write_vessels)
+#: and not in a range check here -- a field-unit 0.21 passed in as mmHg
+#: is numerically plausible and no guard here could catch it.
+MAX_LUMEN_MMHG = 800.0
+DEFAULT_FIELDS = "/World/Fields"
 
 
 @dataclass
@@ -48,6 +61,9 @@ class WriteReport:
     api_applied: bool = False
     #: The prim the UsdProfiles claims were written to (the default prim).
     claims_prim: Optional[str] = None
+    #: Vessels and fields authored (0.4.0).
+    vessels: int = 0
+    fields: List[str] = field(default_factory=list)
 
 
 def _get(cell: Any, name: str, default: Any = None) -> Any:
@@ -66,9 +82,21 @@ def write_cells(path: str, cells: Iterable[Any], *,
                 instancer_path: str = DEFAULT_INSTANCER,
                 prototype_path: str = DEFAULT_PROTOTYPE,
                 colour_by: Optional[str] = None,
-                colour_range: Optional[Sequence[float]] = None
+                colour_range: Optional[Sequence[float]] = None,
+                vessels: Optional[Iterable[Any]] = None,
+                fields: Optional[Iterable[Dict[str, Any]]] = None,
+                vessels_path: str = DEFAULT_VESSELS,
+                fields_path: str = DEFAULT_FIELDS
                 ) -> WriteReport:
-    """Write ``cells`` to ``path`` as a conforming Bio-USD stage."""
+    """Write ``cells`` to ``path`` as a conforming Bio-USD stage.
+
+    ``vessels`` and ``fields`` put the 0.4.0 carriers on the SAME stage
+    as the cells, which is the point of having them: a hypoxic cell and
+    the capillary 300 um away from it are one picture, and three files
+    would leave a consumer to re-register them. Each field is a dict of
+    the keyword arguments :func:`write_field` takes -- ``name``,
+    ``values``, ``units``, ``origin``, ``spacing``.
+    """
     from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
     cells = list(cells)
@@ -149,7 +177,21 @@ def write_cells(path: str, cells: Iterable[Any], *,
         "float[]": Sdf.ValueTypeNames.FloatArray,
         "bool[]": Sdf.ValueTypeNames.BoolArray,
     }
+    # Optional state, authored only when EVERY cell carries it. A
+    # primvar must have one value per instance, so partial coverage
+    # cannot be authored at all; and the vocabulary forbids filling the
+    # gap with a default, because 0 mmHg and 0.0 class I are
+    # measurements rather than missing values.
+    for name, attr in (("bio:cell:oxygen", "oxygen"),
+                       ("bio:cell:mhc1", "mhc1")):
+        got = [_get(c, attr, None) for c in cells]
+        if cells and all(v is not None for v in got):
+            values_by_name[name] = Vt.FloatArray.FromNumpy(np.array(
+                [max(0.0, float(v)) for v in got], dtype="float32"))
+
     for primvar in CELL_PRIMVARS:
+        if primvar.name not in values_by_name:
+            continue            # optional and not carried; see above
         author(primvar.name, type_names[primvar.usd_type], values_by_name[primvar.name])
 
     colours = [_get(c, "color", None) for c in cells]
@@ -162,7 +204,254 @@ def write_cells(path: str, cells: Iterable[Any], *,
     # difference; and the claims say what the stage uses: cells always,
     # ontology terms when at least one cell asserts one.
     report.api_applied = apply_api(instancer.GetPrim())
-    report.claims_prim = write_claims(stage, ontology=any(terms))
+
+    vessels = list(vessels or ())
+    if vessels:
+        _author_vessels(stage, vessels, vessels_path, report)
+    for spec in list(fields or ()):
+        _author_field(stage, spec["name"], spec["values"],
+                      units=spec["units"], origin=spec["origin"],
+                      spacing=spec["spacing"], fields_path=fields_path,
+                      report=report)
+    # The claims describe what the stage HOLDS, so they are written
+    # after the carriers rather than from the arguments.
+    report.claims_prim = write_claims(
+        stage, ontology=any(terms), vasculature=bool(report.vessels),
+        fields=bool(report.fields))
 
     stage.GetRootLayer().Save()
     return report
+
+
+# ── vasculature (0.4.0) ─────────────────────────────────────────────
+
+
+def write_vessels(path: str, vessels: Iterable[Any], *,
+                  up_axis: str = "Y",
+                  curves_path: str = DEFAULT_VESSELS) -> WriteReport:
+    """Write ``vessels`` to ``path`` as a conforming Bio-USD stage.
+
+    Each vessel needs a ``start`` and an ``end`` (or a ``points``
+    sequence for a polyline); everything else is optional and omitted
+    when absent, on the same rule as the optional cell primvars -- a
+    defaulted 0 mmHg lumen is a collapsed vessel, which is a finding,
+    not a missing value.
+
+    Attributes read, and THEIR UNITS, which this writer does not
+    convert: ``id`` (int), ``type`` (a VESSEL_TYPES token), ``oxygen``
+    (**mmHg**), ``flow`` (**mm/s**), ``exchange_radius`` (**um**),
+    ``diameter`` (**um**). An engine whose own oxygen is normalised
+    must convert before calling: ``flow_rate`` and ``capillary_id`` are
+    deliberately NOT read, so passing a simulator's cell-level object
+    straight in fails loudly rather than writing a 476x unit error.
+    """
+    from pxr import Sdf, Usd, UsdGeom, Vt
+
+    vessels = list(vessels)
+    report = WriteReport(path=path, vessels=len(vessels))
+    stage = Usd.Stage.CreateNew(path)
+    UsdGeom.SetStageUpAxis(stage, getattr(UsdGeom.Tokens, up_axis.lower()))
+    UsdGeom.SetStageMetersPerUnit(stage, METERS_PER_UNIT)
+    world = UsdGeom.Xform.Define(stage, "/World")
+    stage.SetDefaultPrim(world.GetPrim())
+    stage.GetRootLayer().customLayerData = {"bio:version": VERSION}
+    if not vessels:
+        stage.GetRootLayer().Save()
+        return report
+    _author_vessels(stage, vessels, curves_path, report)
+    # cells=False: a claim is a statement about the FILE, and this one
+    # holds no cells.
+    report.claims_prim = write_claims(stage, cells=False, vasculature=True)
+    stage.GetRootLayer().Save()
+    return report
+
+
+def _vessel_points(vessel: Any) -> List[Any]:
+    """The centreline of one vessel, as a list of 3-tuples."""
+    explicit = _get(vessel, "points", None)
+    if explicit is not None:
+        return [tuple(float(c) for c in p) for p in explicit]
+    start, end = _get(vessel, "start", None), _get(vessel, "end", None)
+    if start is None or end is None:
+        raise ValueError(
+            "a vessel needs either `points` or both `start` and `end`; "
+            f"got start={start!r} end={end!r}")
+    return [tuple(float(c) for c in start), tuple(float(c) for c in end)]
+
+
+def _require_mappings(vessels: Sequence[Any]) -> None:
+    """Every vessel must be a mapping, not an arbitrary object.
+
+    This is the one place the convention is strict about SHAPE, and the
+    reason is units. An object's attribute names are accidental: a
+    simulator's vessel class may well have an attribute called
+    ``oxygen``, carrying whatever normalisation that simulator uses --
+    0.21 for "arterial" is a real example -- and ``bio:vessel:oxygen``
+    is mmHg. 0.21 mmHg is a legal value (a collapsed vessel), so nothing
+    downstream can catch the mistake: not the writer's range check, not
+    the validator, not a reader. A dict key is something the caller
+    typed on purpose; an attribute name is something their class
+    happened to have.
+
+    Cells are different and stay permissive: their primvars are
+    dimensionless or in units with no competing convention, and the
+    permissive reader predates this.
+    """
+    from collections.abc import Mapping
+
+    for i, vessel in enumerate(vessels):
+        if isinstance(vessel, Mapping):
+            continue
+        raise TypeError(
+            f"vessel {i} is a {type(vessel).__name__}, not a mapping. "
+            "write_vessels reads dict keys only, deliberately: an "
+            "attribute called 'oxygen' on your own class carries your "
+            "own unit, and bio:vessel:oxygen is mmHg -- a normalised "
+            "value passed through would be a legal, wrong pressure that "
+            "nothing downstream could detect. Convert explicitly, "
+            "naming the unit as you go: "
+            "{'id': ..., 'start': ..., 'end': ..., 'oxygen': <mmHg>}.")
+
+
+def _author_vessels(stage, vessels, curves_path, report) -> None:
+    """Author the vasculature carrier onto an open stage."""
+    from pxr import Sdf, UsdGeom, Vt
+
+    _require_mappings(vessels)
+
+    curves = UsdGeom.BasisCurves.Define(stage, curves_path)
+    # linear, and said explicitly: the default basis is cubic, which
+    # would move every vessel off its own endpoints.
+    curves.CreateTypeAttr().Set(UsdGeom.Tokens.linear)
+    curves.CreateWrapAttr().Set(UsdGeom.Tokens.nonperiodic)
+
+    paths = [_vessel_points(v) for v in vessels]
+    flat = [pt for path in paths for pt in path]
+    curves.CreatePointsAttr().Set(Vt.Vec3fArray(flat))
+    curves.CreateCurveVertexCountsAttr().Set(
+        Vt.IntArray([len(path) for path in paths]))
+
+    # widths is a DIAMETER with `vertex` interpolation: one per point,
+    # so a renderer can taper a vessel and ours simply does not.
+    diameters = [_get(v, "diameter", None) for v in vessels]
+    if all(d is not None for d in diameters):
+        widths = Vt.FloatArray([float(d) for d, path in zip(diameters, paths)
+                                for _ in path])
+        w = curves.CreateWidthsAttr()
+        w.Set(widths)
+        curves.SetWidthsInterpolation(UsdGeom.Tokens.vertex)
+
+    api = UsdGeom.PrimvarsAPI(curves.GetPrim())
+    types = {"int[]": Sdf.ValueTypeNames.IntArray,
+             "token[]": Sdf.ValueTypeNames.TokenArray,
+             "float[]": Sdf.ValueTypeNames.FloatArray}
+    values = {
+        "bio:vessel:id": Vt.IntArray(
+            [int(_get(v, "id", i) if _get(v, "id", None) is not None else i)
+             for i, v in enumerate(vessels)]),
+        "bio:vessel:type": Vt.TokenArray(
+            [_token(_get(v, "type", "capillary"), VESSEL_TYPES, "capillary")
+             for v in vessels]),
+    }
+    for name, attr in (("bio:vessel:oxygen", "oxygen"),
+                       ("bio:vessel:flow", "flow"),
+                       ("bio:vessel:exchangeRadius", "exchange_radius")):
+        got = [_get(v, attr, None) for v in vessels]
+        if not all(g is not None for g in got):
+            continue
+        numbers = [max(0.0, float(g)) for g in got]
+        if name == "bio:vessel:oxygen" and max(numbers) > MAX_LUMEN_MMHG:
+            raise ValueError(
+                f"a vessel lumen is at {max(numbers):g} mmHg, above the "
+                f"{MAX_LUMEN_MMHG:g} mmHg this writer will author. "
+                "bio:vessel:oxygen is in mmHg; pure oxygen at one "
+                "atmosphere is 760. A value far above that is a unit "
+                "error, not a measurement.")
+        values[name] = Vt.FloatArray(numbers)
+
+    for primvar in VESSEL_PRIMVARS:
+        if primvar.name not in values:
+            continue
+        pv = api.CreatePrimvar(primvar.name, types[primvar.usd_type],
+                               UsdGeom.Tokens.uniform)
+        pv.Set(values[primvar.name])
+        report.primvars.append(primvar.name)
+    report.vessels = len(vessels)
+    report.api_applied = apply_vessel_api(curves.GetPrim()) or report.api_applied
+
+
+# ── sampled fields (0.4.0) ──────────────────────────────────────────
+
+
+def write_field(path: str, name: str, values, *,
+                units: str, origin, spacing,
+                up_axis: str = "Y",
+                fields_path: str = DEFAULT_FIELDS) -> WriteReport:
+    """Write one sampled scalar field to ``path``.
+
+    ``values`` may be a 3-D array, in which case its shape IS the grid
+    size and it is flattened X FASTEST for you -- which is the one thing
+    a caller is most likely to get wrong by hand, because numpy's own
+    ``ravel`` on an ``(nx, ny, nz)`` array puts z fastest.
+    """
+    from pxr import Usd, UsdGeom
+
+    report = WriteReport(path=path)
+    stage = Usd.Stage.CreateNew(path)
+    UsdGeom.SetStageUpAxis(stage, getattr(UsdGeom.Tokens, up_axis.lower()))
+    UsdGeom.SetStageMetersPerUnit(stage, METERS_PER_UNIT)
+    world = UsdGeom.Xform.Define(stage, "/World")
+    stage.SetDefaultPrim(world.GetPrim())
+    stage.GetRootLayer().customLayerData = {"bio:version": VERSION}
+    _author_field(stage, name, values, units=units, origin=origin,
+                  spacing=spacing, fields_path=fields_path, report=report)
+    report.claims_prim = write_claims(stage, cells=False, fields=True)
+    stage.GetRootLayer().Save()
+    return report
+
+
+def _field_prim_name(name: str) -> str:
+    """A legal USD prim name for a field called ``name``."""
+    cleaned = "".join(c if (c.isalnum() or c == "_") else "_" for c in name)
+    return cleaned if (cleaned and not cleaned[0].isdigit()) else f"f_{cleaned}"
+
+
+def _author_field(stage, name, values, *, units, origin, spacing,
+                  fields_path, report) -> None:
+    from pxr import Gf, Sdf, UsdGeom, Vt
+
+    if units not in FIELD_UNITS:
+        raise ValueError(
+            f"bio:field:units must be one of {FIELD_UNITS}, not {units!r}. "
+            "The set is closed on purpose: an unchecked unit string is how "
+            "a normalised 0-1 oxygen gets read as atmospheres.")
+    array = np.asarray(values)
+    if array.ndim == 3:
+        grid = tuple(int(n) for n in array.shape)
+        # order="F" on an (nx, ny, nz) array is X FASTEST, which is what
+        # the vocabulary states. numpy's default C order is z fastest.
+        flat = array.ravel(order="F")
+    else:
+        raise ValueError(
+            "pass a 3-D array so its shape can be the grid size; a flat "
+            "array cannot say what its index order was")
+
+    UsdGeom.Scope.Define(stage, fields_path)
+    prim_path = f"{fields_path}/{_field_prim_name(name)}"
+    scope = UsdGeom.Scope.Define(stage, prim_path)
+    prim = scope.GetPrim()
+
+    def attr(attr_name, type_name, value):
+        prim.CreateAttribute(attr_name, type_name, custom=False).Set(value)
+
+    attr("bio:field:name", Sdf.ValueTypeNames.Token, str(name))
+    attr("bio:field:units", Sdf.ValueTypeNames.Token, str(units))
+    attr("bio:field:gridSize", Sdf.ValueTypeNames.Int3, Gf.Vec3i(*grid))
+    attr("bio:field:origin", Sdf.ValueTypeNames.Float3,
+         Gf.Vec3f(*(float(c) for c in origin)))
+    attr("bio:field:spacing", Sdf.ValueTypeNames.Float3,
+         Gf.Vec3f(*(float(c) for c in spacing)))
+    attr("bio:field:values", Sdf.ValueTypeNames.FloatArray,
+         Vt.FloatArray.FromNumpy(np.ascontiguousarray(flat, dtype="float32")))
+    apply_field_api(prim)
+    report.fields.append(str(name))

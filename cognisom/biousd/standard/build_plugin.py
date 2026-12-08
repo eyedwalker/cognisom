@@ -62,7 +62,9 @@ import sys
 import tempfile
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from .api_schema import LIBRARY_NAME, TF_TYPE, package_dir, render_schema_usda
+from .api_schema import (
+    LIBRARY_NAME, SCHEMA_CAPABILITIES, TF_TYPE, package_dir,
+    render_schema_usda)
 from .profiles import CAPABILITY_CELLS, render_plug_info_profiles
 from .validators import PLUGIN_NAME as VALIDATORS_PLUGIN, render_plug_info
 
@@ -119,14 +121,19 @@ def _finish_plug_info(text: str) -> str:
         raise BuildError(f"plugin Type is {plugin.get('Type')!r}, not 'resource': the "
                          "schema was not generated codeless")
     types = plugin.get("Info", {}).get("Types", {})
-    if TF_TYPE not in types:
-        raise BuildError(f"Types has no {TF_TYPE}: {sorted(types)}")
-    # What schema.usda's extraPlugInfo declares, set here because the
-    # block is stripped before usdGenSchema runs (see _without_extra_plug_info).
-    implied = types[TF_TYPE].get("impliesCapabilities", [CAPABILITY_CELLS])
-    if list(implied) != [CAPABILITY_CELLS]:
-        raise BuildError(f"impliesCapabilities came out as {implied!r}")
-    types[TF_TYPE]["impliesCapabilities"] = [CAPABILITY_CELLS]
+    # Every schema the vocabulary declares must have come out of
+    # usdGenSchema, and each gets the capability it implies. The
+    # extraPlugInfo blocks are stripped before usdGenSchema runs (see
+    # _without_extra_plug_info), so the keys are set here.
+    for tf_name, capability in SCHEMA_CAPABILITIES.items():
+        if tf_name not in types:
+            raise BuildError(f"Types has no {tf_name}: {sorted(types)}")
+        implied = types[tf_name].get("impliesCapabilities", [capability])
+        if list(implied) != [capability]:
+            raise BuildError(
+                f"{tf_name} impliesCapabilities came out as {implied!r}, "
+                f"expected [{capability!r}]")
+        types[tf_name]["impliesCapabilities"] = [capability]
     plugin["Info"]["Profiles"] = render_plug_info_profiles()
     # No "Includes": the validators plugin is registered by .validators,
     # in-process and only where it can load (see the module docstring).
@@ -148,8 +155,12 @@ def _without_extra_plug_info(schema_text: str) -> str:
     the same whichever usdGenSchema built it.
     """
     stripped, n = _EXTRA_PLUG_INFO.subn("", schema_text)
-    if n != 1:
-        raise BuildError(f"expected one extraPlugInfo block in schema.usda, found {n}")
+    # One per declared schema: the count is pinned rather than ignored so
+    # that a schema added without its capability block fails here.
+    if n != len(SCHEMA_CAPABILITIES):
+        raise BuildError(
+            f"expected {len(SCHEMA_CAPABILITIES)} extraPlugInfo block(s) in "
+            f"schema.usda, one per declared schema, found {n}")
     return stripped
 
 

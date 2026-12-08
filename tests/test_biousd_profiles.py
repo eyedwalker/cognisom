@@ -36,6 +36,10 @@ EXAMPLE = PKG / "examples" / "minimal_200_cells.usda"
 def _cells(n=20, terms=True):
     rng = np.random.default_rng(1)
     return [dict(position=tuple(map(float, p)), cell_id=i, cell_type="cancer",
+                 # 0.3.0 state, so the exact finding lists in this
+                 # file stay about what each test is examining
+                 # rather than about two absent optional primvars.
+                 oxygen=40.0, mhc1=0.8,
                  ontology_term="NCIT:C2919" if terms else "", scale_um=10.0)
             for i, p in enumerate(rng.uniform(-30, 30, (n, 3)))]
 
@@ -54,6 +58,7 @@ def test_the_plugin_carries_the_capability_graph_under_the_usd_root():
     assert block == profiles.render_plug_info_profiles()
     caps = block["Capabilities"]
     assert set(caps) == set(CAPABILITIES) == {"biousd", "biousd.cells", "biousd.ontology",
+                                              "biousd.vasculature", "biousd.fields",
                                               "biousd.profile_v1"}
     assert caps["biousd"]["predecessors"] == ["usd"]
     assert caps[PROFILE]["isProfile"] is True

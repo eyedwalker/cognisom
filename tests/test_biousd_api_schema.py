@@ -55,7 +55,11 @@ def _cells(n=30, seed=0):
     return [dict(position=tuple(map(float, p)), cell_id=i,
                  cell_type="cancer" if i % 2 else "immune",
                  ontology_term="NCIT:C2919" if i % 2 else "CL:0000625",
-                 phase="S", age=float(i), alive=True, volume=1.0, scale_um=10.0)
+                 phase="S", age=float(i), alive=True, volume=1.0, scale_um=10.0,
+                 # 0.3.0: a complete stage carries these, so a test
+                 # asserting an exact finding list is not reading
+                 # two primvar.optional warnings about them.
+                 oxygen=40.0 + i, mhc1=1.0 - 0.01 * i)
             for i, p in enumerate(rng.uniform(-30, 30, (n, 3)))]
 
 
@@ -209,6 +213,12 @@ def _renamed_plugin(tmp_path) -> str:
     entry["alias"] = {"UsdSchemaBase": "CellTwoAPI"}
     entry["schemaIdentifier"] = "CellTwoAPI"
     entry.pop("impliesCapabilities", None)
+    # Every OTHER type bioUsd declares has to go: a host's plugin that
+    # re-declared BioUsdBioVesselAPI would be refused by Plug for a name
+    # collision, and this test is about registration ORDER, not that.
+    for tf_name in list(types):
+        if tf_name in api_schema.SCHEMA_CAPABILITIES:
+            types.pop(tf_name)
     types["BioTwoCellTwoAPI"] = entry
     plugin["Info"].pop("Profiles", None)
     (dest / "plugInfo.json").write_text(json.dumps(info, indent=4, sort_keys=True))

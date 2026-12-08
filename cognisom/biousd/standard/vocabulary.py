@@ -33,7 +33,7 @@ from typing import Dict, Optional, Tuple
 
 #: Semantic version of the vocabulary. A stage records the version it
 #: was written to in its layer data as ``bio:version``.
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 
 #: The codeless applied API schema that declares the primvars below on a
 #: PointInstancer (since 0.2.0). Its identifier is what a file carries in
@@ -46,6 +46,15 @@ VERSION = "0.2.0"
 API_SCHEMA = "BioCellAPI"
 LIBRARY_NAME = "bioUsd"
 CARRIER_PRIM_TYPE = "PointInstancer"
+
+#: The 0.4.0 carriers and their applied API schemas. Separate schemas
+#: rather than one, because a stage may carry vessels and no cells (an
+#: angiography) or cells and no vessels (a dissociated suspension), and
+#: a single schema would make each a lie about the other.
+VESSEL_API_SCHEMA = "BioVesselAPI"
+VESSEL_CARRIER_PRIM_TYPE = "BasisCurves"
+FIELD_API_SCHEMA = "BioFieldAPI"
+FIELD_CARRIER_PRIM_TYPE = "Scope"
 
 #: The version from which a writer is expected to record UsdProfiles
 #: claims (see :mod:`.profiles`); an older file without them is not
@@ -61,6 +70,12 @@ CAPABILITY_ROOT = "usd"
 CAPABILITY_BIOUSD = "biousd"
 CAPABILITY_CELLS = "biousd.cells"
 CAPABILITY_ONTOLOGY = "biousd.ontology"
+#: The 0.4.0 carriers, as their own capabilities. Separate from
+#: `biousd.cells` because a stage may carry one without the other, and a
+#: consumer that can draw cells but not curves needs to know which of
+#: the two it is being handed.
+CAPABILITY_VASCULATURE = "biousd.vasculature"
+CAPABILITY_FIELDS = "biousd.fields"
 PROFILE_V1 = "biousd.profile_v1"
 
 #: One stage unit is one micrometre. Cell positions and diameters are
@@ -129,6 +144,36 @@ CELL_PRIMVARS: Tuple[Primvar, ...] = (
             "Volume relative to the type's resting volume (1.0 = resting). "
             "The instance scale carries the absolute diameter in um.",
             minimum=0.0),
+    # The two state variables added in 0.3.0. Both are OPTIONAL, and a
+    # writer must leave them UNAUTHORED rather than defaulted when its
+    # engine does not model them, because their "empty" values are real
+    # measurements: 0 mmHg is anoxia and 0.0 surface class I is complete
+    # immune escape. A writer that defaults them publishes a dead,
+    # invisible tumour and the file still conforms.
+    #
+    # bio:cell:oxygen is in mmHg ON PURPOSE. Engines normalise oxygen
+    # differently -- a fraction of an atmosphere, a fraction of
+    # arterial, a dimensionless 0-1 -- and this codebase shipped two
+    # such scales, 1.6x apart, which met without a conversion exactly
+    # where the difference changed an outcome (see
+    # cognisom/core/antigen_presentation.py). A stage is read by tools
+    # nobody here wrote, so the unit is named in the vocabulary and the
+    # writer converts.
+    Primvar("bio:cell:oxygen", "float[]", False,
+            "Partial pressure of oxygen at the cell. Arterial blood is "
+            "about 100, normoxic tissue 40-60, hypoxic below about 10, "
+            "anoxic below about 0.1. Absent, not 0.0, when the engine "
+            "does not model oxygen.",
+            units="mmHg", minimum=0.0),
+    Primvar("bio:cell:mhc1", "float[]", False,
+            "Surface MHC class I relative to this cell type's "
+            "unperturbed level (1.0 = unperturbed, 0.0 = none on the "
+            "surface). The SURFACE level, not the transcript: under "
+            "hypoxia the two move in OPPOSITE directions -- class I "
+            "mRNA rises while the protein is degraded -- so only the "
+            "surface says what a cytotoxic T cell can see. Absent, not "
+            "1.0, when unmodelled.",
+            minimum=0.0),
 )
 
 PRIMVARS_BY_NAME: Dict[str, Primvar] = {p.name: p for p in CELL_PRIMVARS}
@@ -143,6 +188,117 @@ LAYER_DATA: Dict[str, str] = {
     "bio:colourMax": "Upper end of the colour ramp, in that field's units.",
 }
 
+#: Vessel lineage tokens. A lymphatic is in the list because a cell
+#: that enters one LEAVES the tissue, which is a different event from
+#: entering a blood vessel, and a consumer that cannot tell them apart
+#: cannot draw either correctly.
+VESSEL_TYPES: Tuple[str, ...] = (
+    "capillary", "arteriole", "venule", "sinusoid", "lymphatic",
+)
+
+#: Units a field may declare, as a CLOSED set. Closed on purpose: an
+#: unchecked unit string is how a normalised 0-1 oxygen ends up read as
+#: atmospheres. A unit this version does not know belongs in the next
+#: version, not in a free-text attribute.
+FIELD_UNITS: Tuple[str, ...] = (
+    "mmHg", "mM", "uM", "nM", "pM", "ng/mL", "dimensionless",
+)
+
+
+@dataclass(frozen=True)
+class Attr:
+    """One single-valued attribute of a carrier (not a per-element primvar)."""
+
+    name: str
+    usd_type: str
+    required: bool
+    description: str
+    tokens: Optional[Tuple[str, ...]] = None
+    units: str = ""
+
+
+#: Per-vessel primvars on the vasculature carrier. Interpolation is
+#: ``uniform`` -- ONE VALUE PER CURVE, not per vertex -- which is the
+#: difference from the cell carrier, where everything is ``varying``.
+#: Getting it wrong is silent: a reader without the schema sees
+#: ``constant`` and a renderer draws every vessel with the first
+#: vessel's values.
+#:
+#: The centreline and the lumen are GEOMETRY, not primvars: ``points``
+#: and ``curveVertexCounts`` carry the path and ``widths`` carries the
+#: diameter in micrometres, exactly as ``scales`` carries a cell's
+#: diameter. Nothing here duplicates them.
+VESSEL_PRIMVARS: Tuple[Primvar, ...] = (
+    Primvar("bio:vessel:id", "int[]", True,
+            "Stable identifier, unique within the carrier.",
+            interpolation="uniform"),
+    Primvar("bio:vessel:type", "token[]", True,
+            "Vessel lineage.", tokens=VESSEL_TYPES,
+            interpolation="uniform"),
+    Primvar("bio:vessel:oxygen", "float[]", False,
+            "Partial pressure of oxygen IN THE LUMEN -- the value the "
+            "vessel supplies to the tissue, not what the tissue around "
+            "it has reached. Arterial blood is about 100, a capillary "
+            "60-100, a venule 30-40. Same unit as bio:cell:oxygen, and "
+            "for the same reason.",
+            units="mmHg", minimum=0.0, interpolation="uniform"),
+    Primvar("bio:vessel:flow", "float[]", False,
+            "Centreline flow velocity. A perfused capillary runs at "
+            "roughly 0.5-1; zero means a vessel that is present and "
+            "carrying nothing, which is a tumour-vasculature state and "
+            "not the same as a vessel that is absent.",
+            units="mm/s", minimum=0.0, interpolation="uniform"),
+    Primvar("bio:vessel:exchangeRadius", "float[]", False,
+            "Krogh radius: the radial distance over which this vessel "
+            "supplies tissue. A consumer can draw the supplied "
+            "territory from this without re-deriving it.",
+            units="um", minimum=0.0, interpolation="uniform"),
+)
+
+VESSEL_PRIMVARS_BY_NAME: Dict[str, Primvar] = {
+    p.name: p for p in VESSEL_PRIMVARS}
+REQUIRED_VESSEL_PRIMVARS: Tuple[str, ...] = tuple(
+    p.name for p in VESSEL_PRIMVARS if p.required)
+
+#: A sampled scalar field, as attributes on its own prim. These are
+#: ATTRIBUTES, not primvars: a field is not a per-element property of a
+#: geometric prim, it is a grid that happens to sit in the same space.
+#:
+#: The three that decide whether the data means anything are
+#: ``units``, ``origin`` and the index order of ``values``. All three
+#: are stated here rather than conventional, because a grid read with
+#: the wrong index order is not corrupt -- it is a plausible-looking
+#: field that is wrong, which is the most expensive kind of wrong.
+FIELD_ATTRS: Tuple[Attr, ...] = (
+    Attr("bio:field:name", "token", True,
+         "What the field is a concentration of: a solute, a gas or a "
+         "signal. Free, because a vocabulary of every biological "
+         "species is not a thing this standard can close."),
+    Attr("bio:field:units", "token", True,
+         "Unit of every value. A closed set: see FIELD_UNITS.",
+         tokens=FIELD_UNITS),
+    Attr("bio:field:gridSize", "int3", True,
+         "Voxel counts (nx, ny, nz). `values` must hold exactly "
+         "nx*ny*nz entries."),
+    Attr("bio:field:origin", "float3", True,
+         "THE CENTRE of voxel (0, 0, 0), in the stage's own "
+         "coordinates. The centre and not the corner, because that is "
+         "what an interpolating reader needs and the difference is "
+         "half a voxel of silent offset.", units="um"),
+    Attr("bio:field:spacing", "float3", True,
+         "Voxel pitch along each axis. May differ per axis.",
+         units="um"),
+    Attr("bio:field:values", "float[]", True,
+         "The samples, X FASTEST: index = i + nx*(j + ny*k). Stated "
+         "because the alternative convention is equally common and a "
+         "grid read the other way round looks like a field, not like "
+         "an error."),
+)
+
+FIELD_ATTRS_BY_NAME: Dict[str, Attr] = {a.name: a for a in FIELD_ATTRS}
+REQUIRED_FIELD_ATTRS: Tuple[str, ...] = tuple(
+    a.name for a in FIELD_ATTRS if a.required)
+
 #: The geometric carrier.
 CARRIER = {
     "prim": "UsdGeom.PointInstancer",
@@ -154,6 +310,38 @@ CARRIER = {
                     "vocabulary",
     "invisibleIds": "may be used to hide cells for a cutaway; hidden cells "
                     "are still cells",
+}
+
+#: The vasculature carrier (0.4.0). Stock geometry again: a vessel is a
+#: curve, so it is a `UsdGeom.BasisCurves`, and any OpenUSD tool tubes
+#: it without being told what a capillary is.
+VESSEL_CARRIER = {
+    "prim": "UsdGeom.BasisCurves",
+    "type": "`linear`; a vessel is a polyline, and a writer that needs "
+            "a smooth path subdivides it into more points rather than "
+            "changing the basis",
+    "points": "centreline vertices, um",
+    "curveVertexCounts": "vertices per vessel; a straight segment is 2",
+    "widths": "LUMEN DIAMETER, um, with `vertex` interpolation -- a "
+              "diameter and not a radius, matching `scales` on the cell "
+              "carrier, because the two being different would be a trap",
+}
+
+#: The field carrier (0.4.0). A `Scope`, deliberately: it is inert, so
+#: no renderer tries to draw it and fails. Bio-USD carries a field as
+#: DATA -- the grid, its units and its placement -- and says so, rather
+#: than claiming to be a volume format. A writer that wants a rendered
+#: volume authors a `UsdVol` volume BESIDE this and leaves this one
+#: authoritative; resampling is the consumer's choice, not a loss the
+#: file quietly took on its behalf.
+FIELD_CARRIER = {
+    "prim": "UsdGeom.Scope",
+    "placement": "`bio:field:origin` and `bio:field:spacing`, in the "
+                 "stage's own coordinates; a Scope has no transform, so "
+                 "there is no local-versus-world ambiguity to get wrong",
+    "data": "`bio:field:values`, one float per voxel, X FASTEST",
+    "rendering": "none. This is not a renderable volume and does not "
+                 "pretend to be one.",
 }
 
 
@@ -188,6 +376,24 @@ VALIDATOR_CODES: Dict[str, Tuple[str, str]] = {
                       "Error: an ontology term is not a `CL:`/`NCIT:` CURIE. Warning: no "
                       "cell asserts a term."),
     "primvar.id": ("error", "`bio:cell:id` is not unique within the carrier."),
+    "vessel.type": ("error", f"A vasculature carrier is not a "
+                    f"`{VESSEL_CARRIER_PRIM_TYPE}`."),
+    "vessel.counts": ("error", "`curveVertexCounts` does not sum to the number "
+                      "of `points`, or a vessel has fewer than two vertices."),
+    "vessel.widths": ("error / warning",
+                      "Error: a vessel has a non-positive lumen diameter. "
+                      "Warning: `widths` is absent, so a renderer picks its own."),
+    "vessel.primvar": ("error", "A per-vessel primvar is missing, has the wrong "
+                       "type, is not `uniform`, or does not have one value per "
+                       "vessel."),
+    "vessel.id": ("error", "`bio:vessel:id` is not unique within the carrier."),
+    "field.attr": ("error", "A required `bio:field:*` attribute is not authored, "
+                   "or has a value type other than the one stated."),
+    "field.length": ("error", "`bio:field:values` does not hold "
+                     "`gridSize[0] * gridSize[1] * gridSize[2]` entries."),
+    "field.gridSize": ("error", "A `bio:field:gridSize` component is not positive."),
+    "field.spacing": ("error", "A `bio:field:spacing` component is not positive."),
+    "field.units": ("error", "`bio:field:units` is outside the closed set."),
     "primvar.optional": ("warning", "An optional primvar is not authored."),
     "schema.misapplied": ("error", f"`{API_SCHEMA}` is applied to a prim that is not a "
                           f"`{CARRIER_PRIM_TYPE}`."),
@@ -278,6 +484,71 @@ def render_spec_markdown() -> str:
         lines.append(
             f"| `{p.name}` | `{p.usd_type}` | {'**yes**' if p.required else 'no'} "
             f"| {p.units or '—'} | {allowed} | {p.description} |")
+    lines += [
+        "",
+        "## Vasculature (0.4.0)",
+        "",
+        f"The carrier is a `{VESSEL_CARRIER['prim']}`. A stage may hold several; "
+        f"each that authors `bio:vessel:id` or applies `{VESSEL_API_SCHEMA}` is a "
+        "vasculature carrier. It is optional: a stage with cells and no vessels "
+        "is conforming, and so is a stage with vessels and no cells.",
+        "",
+        "| attribute | meaning |",
+        "|---|---|",
+    ]
+    for key in ("type", "points", "curveVertexCounts", "widths"):
+        lines.append(f"| `{key}` | {VESSEL_CARRIER[key]} |")
+    lines += [
+        "",
+        "Per-vessel primvars are **`uniform`** -- one value per curve, not per "
+        "vertex. That is the difference from the cell carrier, where every "
+        "primvar is `varying`, and it is silent when wrong: a reader without the "
+        "schema sees `constant` and a renderer paints every vessel with the "
+        "first one's values.",
+        "",
+        "| name | type | required | units | allowed values | meaning |",
+        "|---|---|---|---|---|---|",
+    ]
+    for p in VESSEL_PRIMVARS:
+        allowed = (", ".join(f"`{t}`" for t in p.tokens) if p.tokens
+                   else (f"≥ {p.minimum:g}" if p.minimum is not None else "—"))
+        lines.append(
+            f"| `{p.name}` | `{p.usd_type}` | {'**yes**' if p.required else 'no'} "
+            f"| {p.units or '—'} | {allowed} | {p.description} |")
+    lines += [
+        "",
+        "## Sampled fields (0.4.0)",
+        "",
+        f"The carrier is a `{FIELD_CARRIER['prim']}` -- inert, so no renderer "
+        "tries to draw it and fails. Bio-USD carries a field as **data** and "
+        "says so: the grid, its units and its placement. " + FIELD_CARRIER['rendering'],
+        "A writer that wants a rendered volume authors a `UsdVol` volume beside "
+        "this one and leaves this one authoritative; resampling is the "
+        "consumer's choice, not a loss the file took on its behalf.",
+        "",
+        "A prim is a field when it authors `bio:field:name` or applies "
+        f"`{FIELD_API_SCHEMA}`. These are **attributes, not primvars**: a field "
+        "is not a per-element property of a geometric prim.",
+        "",
+        "Two conventions decide whether the numbers mean anything, so both are "
+        "stated rather than left to convention:",
+        "",
+        "- **`bio:field:values` is X FASTEST**: `index = i + nx*(j + ny*k)`. The "
+        "other convention is equally common, and a grid read the wrong way round "
+        "looks like a field rather than like an error. (In numpy this is "
+        "`ravel(order=\"F\")` on an `(nx, ny, nz)` array -- *not* the default.)",
+        "- **`bio:field:origin` is the CENTRE of voxel (0,0,0)**, not its corner. "
+        "The centre is what an interpolating reader needs, and the difference is "
+        "half a voxel of silent offset.",
+        "",
+        "| name | type | required | units | allowed values | meaning |",
+        "|---|---|---|---|---|---|",
+    ]
+    for a in FIELD_ATTRS:
+        allowed = ", ".join(f"`{t}`" for t in a.tokens) if a.tokens else "—"
+        lines.append(
+            f"| `{a.name}` | `{a.usd_type}` | {'**yes**' if a.required else 'no'} "
+            f"| {a.units or '—'} | {allowed} | {a.description} |")
     lines += [
         "",
         "## Ontology terms",

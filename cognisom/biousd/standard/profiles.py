@@ -41,9 +41,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .vocabulary import (
-    API_SCHEMA, CAPABILITY_BIOUSD, CAPABILITY_CELLS, CAPABILITY_ONTOLOGY,
-    CAPABILITY_ROOT, CLAIMS_SINCE, METERS_PER_UNIT, PROFILE_V1, REQUIRED_PRIMVARS,
-    VERSION)
+    API_SCHEMA, CAPABILITY_BIOUSD, CAPABILITY_CELLS, CAPABILITY_FIELDS,
+    CAPABILITY_ONTOLOGY, CAPABILITY_ROOT, CAPABILITY_VASCULATURE,
+    CLAIMS_SINCE, FIELD_API_SCHEMA, METERS_PER_UNIT, PROFILE_V1,
+    REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS,
+    VERSION, VESSEL_API_SCHEMA)
 
 #: The schema identifier of ``UsdProfilesClaimsAPI`` and the customData
 #: key it reads. Neither needs the UsdProfiles plugin to author.
@@ -92,6 +94,27 @@ CAPABILITIES: Dict[str, Dict[str, Any]] = {
         "style": "biousd",
         "subgraph": "BioUSD",
     },
+    CAPABILITY_VASCULATURE: {
+        "name": "Vasculature",
+        "docstring": ("A UsdGeom.BasisCurves carries vessel centrelines, their lumen "
+                      "diameter in widths, and uniform bio:vessel:* primvars -- one "
+                      f"value per vessel, not per vertex ({VESSEL_API_SCHEMA}). "
+                      "Required: "
+                      + ", ".join(REQUIRED_VESSEL_PRIMVARS) + "."),
+        "predecessors": [CAPABILITY_BIOUSD],
+        "style": "biousd",
+        "subgraph": "BioUSD",
+    },
+    CAPABILITY_FIELDS: {
+        "name": "Sampled fields",
+        "docstring": ("A Scope carries a sampled scalar field as bio:field:* "
+                      f"attributes ({FIELD_API_SCHEMA}): its units, grid, placement "
+                      "and values, X fastest. Data, not a renderable volume. "
+                      "Required: " + ", ".join(REQUIRED_FIELD_ATTRS) + "."),
+        "predecessors": [CAPABILITY_BIOUSD],
+        "style": "biousd",
+        "subgraph": "BioUSD",
+    },
     PROFILE: {
         "name": "Bio-USD profile v1",
         "docstring": ("What a consumer must support to present a Bio-USD stage "
@@ -108,6 +131,16 @@ CAPABILITIES: Dict[str, Dict[str, Any]] = {
 CAPABILITY_USAGES: Dict[str, str] = {
     CAPABILITY_CELLS: USAGE_HARD,
     CAPABILITY_ONTOLOGY: USAGE_ENHANCEMENT,
+}
+
+#: Usage for each 0.4.0 carrier when the stage actually holds it. Both
+#: are HARD for the same reason `biousd.cells` is: a consumer that
+#: cannot read the carrier cannot present what the stage is about. A
+#: field is not an `enhancement` -- a stage written to carry a gradient
+#: has nothing left if the gradient is dropped.
+CARRIER_USAGES: Dict[str, str] = {
+    CAPABILITY_VASCULATURE: USAGE_HARD,
+    CAPABILITY_FIELDS: USAGE_HARD,
 }
 
 
@@ -127,18 +160,29 @@ def render_plug_info_profiles() -> Dict[str, Any]:
     }
 
 
-def default_claims(*, ontology: bool = True) -> Dict[str, Any]:
+def default_claims(*, ontology: bool = True, cells: bool = True,
+                   vasculature: bool = False, fields: bool = False
+                   ) -> Dict[str, Any]:
     """The ``profilesInfo`` dictionary a Bio-USD writer records.
 
-    ``ontology=False`` leaves ``biousd.ontology`` out, for a stage in
-    which no cell asserts a term. Needs ``pxr`` for the typed empty
-    exception list.
+    Each flag says whether the stage HOLDS that content, and a claim is
+    a statement about the file: a vessel-only stage that claims
+    ``biousd.cells`` is telling a consumer to expect cells it does not
+    have. ``cells`` defaults True so every pre-0.4.0 caller is
+    unchanged. Needs ``pxr`` for the typed empty exception list.
     """
     from pxr import Vt
 
     usages = dict(CAPABILITY_USAGES)
     if not ontology:
         usages.pop(CAPABILITY_ONTOLOGY)
+    if not cells:
+        usages.pop(CAPABILITY_CELLS)
+        usages.pop(CAPABILITY_ONTOLOGY, None)
+    if vasculature:
+        usages[CAPABILITY_VASCULATURE] = CARRIER_USAGES[CAPABILITY_VASCULATURE]
+    if fields:
+        usages[CAPABILITY_FIELDS] = CARRIER_USAGES[CAPABILITY_FIELDS]
     return {
         "capabilityUsages": usages,
         # The value per profile is the list of EXCEPTED capabilities;
@@ -148,7 +192,9 @@ def default_claims(*, ontology: bool = True) -> Dict[str, Any]:
     }
 
 
-def write_claims(stage, prim=None, *, ontology: bool = True) -> Optional[str]:
+def write_claims(stage, prim=None, *, ontology: bool = True,
+                 cells: bool = True, vasculature: bool = False,
+                 fields: bool = False) -> Optional[str]:
     """Author the claims on ``prim`` (default: the stage's default prim).
 
     Works on any OpenUSD version: ``AddAppliedSchema`` does not require
@@ -162,7 +208,9 @@ def write_claims(stage, prim=None, *, ontology: bool = True) -> Optional[str]:
     if not prim or not prim.IsValid():
         return None
     prim.AddAppliedSchema(CLAIMS_API)
-    prim.SetCustomDataByKey(PROFILES_INFO, default_claims(ontology=ontology))
+    prim.SetCustomDataByKey(PROFILES_INFO, default_claims(
+        ontology=ontology, cells=cells, vasculature=vasculature,
+        fields=fields))
     return str(prim.GetPath())
 
 
@@ -212,7 +260,8 @@ def _written_to_at_least(version: Any, floor: Tuple[int, int]) -> bool:
 
 
 def claims_issues(claims: ClaimsInfo, *, version: Any = VERSION,
-                  populations: int = 0, ontology_asserted: bool = False
+                  populations: int = 0, ontology_asserted: bool = False,
+                  vessels: int = 0, fields: int = 0
                   ) -> List[Tuple[str, str]]:
     """Warnings about the claims, as ``(code, message)`` pairs.
 
@@ -266,6 +315,23 @@ def claims_issues(claims: ClaimsInfo, *, version: Any = VERSION,
     if ontology_asserted and CAPABILITY_ONTOLOGY not in claims.usages:
         out.append(("profile.inconsistent", f"{where}: cells assert ontology terms but the "
                                              f"claims name no {CAPABILITY_ONTOLOGY} usage"))
+    # The 0.4.0 carriers, both directions: content without a claim
+    # leaves a consumer unprepared, and a claim without content tells it
+    # to expect something that is not there.
+    for count, cap in ((vessels, CAPABILITY_VASCULATURE),
+                       (fields, CAPABILITY_FIELDS)):
+        if count and cap not in claims.usages:
+            out.append(("profile.inconsistent",
+                        f"{where}: the stage holds {count} {cap.split('.')[1]} "
+                        f"but claims no {cap} usage"))
+        elif not count and cap in claims.usages:
+            out.append(("profile.inconsistent",
+                        f"{where}: {cap} is claimed but the stage holds none"))
+        elif count and claims.usages.get(cap) != USAGE_HARD:
+            out.append(("profile.inconsistent",
+                        f"{where}: {cap} is claimed "
+                        f"{claims.usages.get(cap)!r}; a consumer without it "
+                        f"cannot present the stage, so it is {USAGE_HARD!r}"))
     if PROFILE not in claims.profiles:
         out.append(("profile.inconsistent", f"{where}: profileCompatibility does not declare "
                                              f"{PROFILE}"))

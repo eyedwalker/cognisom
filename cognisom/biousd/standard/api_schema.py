@@ -64,8 +64,11 @@ from typing import List, Optional
 
 from .profiles import CAPABILITY_CELLS
 from .vocabulary import (
-    API_SCHEMA, CARRIER_PRIM_TYPE, CELL_PRIMVARS, LIBRARY_NAME, METERS_PER_UNIT,
-    REQUIRED_PRIMVARS, VERSION)
+    API_SCHEMA, CAPABILITY_FIELDS, CAPABILITY_VASCULATURE,
+    CARRIER_PRIM_TYPE, CELL_PRIMVARS, FIELD_API_SCHEMA, FIELD_ATTRS,
+    FIELD_CARRIER_PRIM_TYPE, LIBRARY_NAME, METERS_PER_UNIT,
+    REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS,
+    VERSION, VESSEL_API_SCHEMA, VESSEL_CARRIER_PRIM_TYPE, VESSEL_PRIMVARS)
 
 __all__ = [
     "API_SCHEMA", "LIBRARY_NAME", "TF_TYPE", "ENV_NO_PLUGIN", "render_schema_usda",
@@ -77,7 +80,28 @@ log = logging.getLogger(__name__)
 
 #: usdGenSchema names the TfType after the library (proper-cased) and the
 #: class; ``plugInfo.json`` declares it and aliases it to the identifier.
-TF_TYPE = LIBRARY_NAME[:1].upper() + LIBRARY_NAME[1:] + API_SCHEMA
+def tf_type(identifier: str) -> str:
+    """The TfType usdGenSchema derives for an API schema identifier.
+
+    Library name proper-cased plus the identifier, which is what the
+    plugin's ``plugInfo.json`` must declare. One function rather than
+    three constants, because the rule is the thing to keep.
+    """
+    return LIBRARY_NAME[:1].upper() + LIBRARY_NAME[1:] + identifier
+
+
+TF_TYPE = tf_type(API_SCHEMA)
+VESSEL_TF_TYPE = tf_type(VESSEL_API_SCHEMA)
+FIELD_TF_TYPE = tf_type(FIELD_API_SCHEMA)
+
+#: Each schema this plugin declares, with the capability it implies.
+#: build_plugin walks this, so adding a carrier means adding one entry
+#: here and nothing in the builder.
+SCHEMA_CAPABILITIES = {
+    TF_TYPE: CAPABILITY_CELLS,
+    VESSEL_TF_TYPE: CAPABILITY_VASCULATURE,
+    FIELD_TF_TYPE: CAPABILITY_FIELDS,
+}
 
 #: Set to ``1`` to stop ``import biousd`` registering the plugin.
 ENV_NO_PLUGIN = "BIOUSD_NO_PLUGIN"
@@ -142,6 +166,46 @@ def _attribute_block(p) -> str:
     return "\n".join(lines)
 
 
+def _field_attribute_block(a) -> str:
+    """One ``bio:field:*`` declaration: an ATTRIBUTE, so no interpolation.
+
+    A field is not a per-element property of a geometric prim, so these
+    are plain attributes and the interpolation metadata that every
+    primvar carries would be meaningless here.
+    """
+    extras: List[str] = []
+    if a.units:
+        extras.append(f"Units: {a.units}.")
+    extras.append("Required for Bio-USD conformance." if a.required else "Optional.")
+    doc = " ".join([a.description] + extras)
+    lines = [f"    {a.usd_type} {a.name} ("]
+    if a.tokens:
+        lines.append("        allowedTokens = [" + ", ".join(f'"{t}"' for t in a.tokens) + "]")
+    lines.append(f"        doc = {_usda_string(doc)}")
+    lines.append("    )")
+    return "\n".join(lines)
+
+
+def _class_block(identifier: str, applies_to: str, implies: str, doc: str,
+                 blocks: List[str]) -> List[str]:
+    """One codeless applied API schema class, as usda lines."""
+    return [
+        "",
+        f'class "{identifier}" (',
+        "    inherits = </APISchemaBase>",
+        f"    doc = {_usda_string(doc)}",
+        "    customData = {",
+        '        token apiSchemaType = "singleApply"',
+        f'        token[] apiSchemaCanOnlyApplyTo = ["{applies_to}"]',
+        "        dictionary extraPlugInfo = {",
+        f'            string[] impliesCapabilities = ["{implies}"]',
+        "        }",
+        "    }",
+        ")",
+        "{",
+    ] + blocks + ["}", ""]
+
+
 def render_schema_usda() -> str:
     """``schema.usda`` for usdGenSchema, from the vocabulary. Nothing typed twice."""
     class_doc = (
@@ -197,6 +261,31 @@ def render_schema_usda() -> str:
     ]
     out.extend(_attribute_block(p) for p in CELL_PRIMVARS)
     out += ["}", ""]
+
+    # The 0.4.0 carriers. Separate classes, each restricted to its own
+    # prim type, so applying one says exactly what the prim is.
+    out += _class_block(
+        VESSEL_API_SCHEMA, VESSEL_CARRIER_PRIM_TYPE, CAPABILITY_VASCULATURE,
+        (f"A vasculature carrier: a {VESSEL_CARRIER_PRIM_TYPE} whose curves are "
+         f"vessel centrelines (Bio-USD {VERSION}). `points` and "
+         "`curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER "
+         "in micrometres; the properties here are per-vessel, interpolation "
+         "'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for "
+         "conformance: "
+         + ", ".join(f"primvars:{n}" for n in REQUIRED_VESSEL_PRIMVARS)
+         + ". Generated from vocabulary.py; do not edit."),
+        [_attribute_block(p) for p in VESSEL_PRIMVARS])
+    out += _class_block(
+        FIELD_API_SCHEMA, FIELD_CARRIER_PRIM_TYPE, CAPABILITY_FIELDS,
+        (f"A sampled scalar field (Bio-USD {VERSION}): a Scope carrying a "
+         "regular grid as attributes -- its units, size, placement and values. "
+         "`bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and "
+         "`bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and "
+         "not a renderable volume; a consumer that wants to render it resamples "
+         "it. Required for conformance: "
+         + ", ".join(REQUIRED_FIELD_ATTRS)
+         + ". Generated from vocabulary.py; do not edit."),
+        [_field_attribute_block(a) for a in FIELD_ATTRS])
     return "\n".join(out)
 
 
@@ -273,6 +362,43 @@ def applied_api_schemas(prim) -> List[str]:
     the prim type info keeps what the file says.
     """
     return [str(s) for s in prim.GetPrimTypeInfo().GetAppliedAPISchemas()]
+
+
+def apply_vessel_api(prim) -> bool:
+    """Apply ``BioVesselAPI`` to a BasisCurves prim; no plugin needed.
+
+    The same contract as :func:`apply_api`, and refusing for the same
+    reason: USD treats ``apiSchemaCanOnlyApplyTo`` as advisory and would
+    apply it to anything, leaving a file the validator then rejects.
+    """
+    from pxr import UsdGeom
+    from .vocabulary import VESSEL_API_SCHEMA, VESSEL_CARRIER_PRIM_TYPE
+
+    if not prim or not prim.IsValid():
+        return False
+    if not prim.IsA(UsdGeom.BasisCurves):
+        log.warning("%s is a %s, not a %s; %s not applied", prim.GetPath(),
+                    prim.GetTypeName(), VESSEL_CARRIER_PRIM_TYPE,
+                    VESSEL_API_SCHEMA)
+        return False
+    if VESSEL_API_SCHEMA in applied_api_schemas(prim):
+        return True
+    return bool(prim.AddAppliedSchema(VESSEL_API_SCHEMA))
+
+
+def apply_field_api(prim) -> bool:
+    """Apply ``BioFieldAPI`` to a field Scope; no plugin needed."""
+    from .vocabulary import FIELD_API_SCHEMA
+
+    if not prim or not prim.IsValid():
+        return False
+    if prim.GetTypeName() != "Scope":
+        log.warning("%s is a %s, not a Scope; %s not applied", prim.GetPath(),
+                    prim.GetTypeName(), FIELD_API_SCHEMA)
+        return False
+    if FIELD_API_SCHEMA in applied_api_schemas(prim):
+        return True
+    return bool(prim.AddAppliedSchema(FIELD_API_SCHEMA))
 
 
 def apply_api(prim) -> bool:
