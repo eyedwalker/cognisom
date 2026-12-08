@@ -218,6 +218,61 @@ def test_the_caption_never_calls_a_template_peptide_the_neoantigen():
     assert pmhc_viewer.caption(_predicted_structure()).count("neoantigen") == 1
 
 
+# ── the caption names only the chains the file has ───────────────────
+#
+# ``_build_peptide_only`` returns ``mhc_chain_ids=[]`` -- there is no MHC
+# in that file at all. The caption used to fall back to "A" and "B"
+# whenever the list was empty, so it announced an MHC-I heavy chain and a
+# β2-microglobulin directly beneath a banner reading "extended peptide
+# chain, no MHC". Same defect as the one this module exists to remove,
+# one line further down the page.
+
+def _peptide_only_structure():
+    s = _predicted_structure()
+    s.method = "peptide_only"
+    s.confidence = None
+    s.mhc_chain_ids = []
+    return s
+
+
+def test_the_caption_does_not_name_an_mhc_the_file_does_not_contain():
+    caption = pmhc_viewer.caption(_peptide_only_structure())
+    assert "heavy chain" not in caption, caption
+    assert "microglobulin" not in caption, caption
+    assert "no MHC in this file" in caption, caption
+    assert NEO_PEPTIDE in caption, "the peptide it DOES have must be named"
+
+
+def test_the_caption_still_names_both_chains_when_they_are_there():
+    caption = pmhc_viewer.caption(_template_structure())
+    assert "Chain A (grey surface): MHC-I heavy chain" in caption
+    assert "Chain B (purple ribbon): β2-microglobulin" in caption
+    assert "no MHC in this file" not in caption
+
+
+def test_a_structure_with_a_heavy_chain_but_no_b2m_names_only_the_heavy():
+    s = _template_structure()
+    s.mhc_chain_ids = ["A"]
+    caption = pmhc_viewer.caption(s)
+    assert "MHC-I heavy chain" in caption
+    assert "microglobulin" not in caption, (
+        "β2m was named from a one-element chain list")
+
+
+def test_the_viewer_styles_no_chain_the_structure_does_not_declare():
+    html = pmhc_viewer.viewer_html(_peptide_only_structure())
+    assert "addSurface" not in html, (
+        "a surface was drawn for an MHC that is not in the file")
+    assert "0x6366f1" not in html, "a β2m ribbon was styled with no β2m"
+    assert 'chain: "C"' in html, "the peptide itself must still be drawn"
+
+
+def test_the_viewer_still_styles_both_chains_when_they_are_there():
+    html = pmhc_viewer.viewer_html(_template_structure())
+    assert "addSurface" in html
+    assert '{chain: "A"}' in html and '{chain: "B"}' in html
+
+
 def test_no_mutation_marker_is_drawn_on_a_peptide_that_lacks_the_mutation():
     """The sharpest end of the defect: a red sphere and a gene label
     were placed on residue 9 of whatever peptide the crystal held."""
