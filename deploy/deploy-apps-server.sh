@@ -211,7 +211,7 @@ fi
 # Created and chowned every run: cheap, idempotent, and the one step whose
 # absence takes the site down.
 info "Preparing data volumes for uid ${RUNTIME_UID}..."
-mkdir -p "$DATA_DIR"/{auth,scrna,research_cache,subscriptions,flywheel,feedback,agent_interactions,model_registry,distilled_models,calibration}
+mkdir -p "$DATA_DIR"/{auth,scrna,research_cache,subscriptions,flywheel,feedback,agent_interactions,model_registry,distilled_models,calibration,hla_templates}
 mkdir -p "$EXPORTS_DIR"
 # STATIC_DIR belongs here too, and it was left out when step 6 was added:
 # the generator runs as the image's unprivileged user and a root-owned
@@ -270,6 +270,15 @@ if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
 fi
 
 info "Starting $CONTAINER..."
+# COGNISOM_HLA_CACHE: the RCSB template cache defaults to
+# /opt/cognisom/data/hla_templates, which is a path inside the IMAGE
+# that nothing mounts and the runtime uid cannot write. The builder
+# therefore fell back to ~/.cache -- real, writable, and part of the
+# container's own filesystem, so it was discarded on every redeploy and
+# the first visitor afterwards re-fetched every structure from RCSB.
+# /app/data is the mounted volume, chowned to the runtime uid in step 1,
+# so pointing the cache there makes it survive a deploy. The directory
+# is created alongside the others above; this only says where to look.
 docker run -d --name "$CONTAINER" --restart unless-stopped \
   -p 8501:8501 \
   -v "$DATA_DIR:/app/data" \
@@ -279,6 +288,7 @@ docker run -d --name "$CONTAINER" --restart unless-stopped \
   -e COGNITO_USER_POOL_ID="$COGNITO_POOL" \
   -e COGNITO_CLIENT_ID="$COGNITO_CLIENT" \
   -e COGNITO_DOMAIN="$COGNITO_DOMAIN_NAME" \
+  -e COGNISOM_HLA_CACHE=/app/data/hla_templates \
   "$IMAGE" >/dev/null
 
 # ─── 5. Wait for health ──────────────────────────────────────
