@@ -1,7 +1,7 @@
 # Bio-USD
 
 **Biological cells on OpenUSD, as a convention anyone can write to.**
-Draft v0.5.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) (0.5.0 is not archived yet, so there is no version DOI for it; 0.2.0's is [10.5281/zenodo.23700359](https://doi.org/10.5281/zenodo.23700359))
+Draft v0.5.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) · 0.5.0 is archived as [10.5281/zenodo.25018466](https://doi.org/10.5281/zenodo.25018466)
 
 A Bio-USD file is an ordinary OpenUSD stage. Cells are instances of a
 `PointInstancer`; what each cell *is* rides along as per-instance primvars.
