@@ -1,5 +1,71 @@
 {
  "cancer": 82,
+ "cards": [
+  {
+   "allele": null,
+   "cell": "1544",
+   "gene": null,
+   "holding": 0,
+   "ic50_nm": null,
+   "kind": "normal",
+   "mhc1": 1.0099947452545166,
+   "note": "carries no variant, so there is no neoantigen to load",
+   "occupancy": 0.0,
+   "peptide": "",
+   "present": 100,
+   "title": "Healthy prostate cell",
+   "verdict": "Nothing to see \u2014 and this is why the target is selective",
+   "visible": 0.0
+  },
+  {
+   "allele": "HLA-A*02:01",
+   "cell": "1989",
+   "gene": "FBXL17",
+   "holding": 32,
+   "ic50_nm": 12.1,
+   "kind": "cancer",
+   "mhc1": 0.3198932409286499,
+   "note": "class I already down to a third, but what is left is full",
+   "occupancy": 1.0,
+   "peptide": "YLVSCKITV",
+   "present": 32,
+   "title": "Cancer cell, tight binder",
+   "verdict": "Visible \u2014 a CD8 clone for this peptide can engage it",
+   "visible": 0.3198932409286499
+  },
+  {
+   "allele": "HLA-C*07:02",
+   "cell": "1989",
+   "gene": "ZNF845",
+   "holding": 6,
+   "ic50_nm": 480.3,
+   "kind": "cancer",
+   "mhc1": 0.3198932409286499,
+   "note": "same cell, same class I, a peptide that loads poorly",
+   "occupancy": 0.18856079876422882,
+   "peptide": "MLENYRNLF",
+   "present": 32,
+   "title": "The same cell, weak binder",
+   "verdict": "Nearly invisible \u2014 the grooves mostly hold something else",
+   "visible": 0.06031932502878412
+  },
+  {
+   "allele": null,
+   "cell": "1998",
+   "gene": null,
+   "holding": 0,
+   "ic50_nm": null,
+   "kind": "cancer",
+   "mhc1": 0.31894993782043457,
+   "note": "a cancer cell the subclone never reached",
+   "occupancy": 0.0,
+   "peptide": "",
+   "present": 32,
+   "title": "Cancer cell, not a carrier",
+   "verdict": "Invisible \u2014 it never carried the variant at all",
+   "visible": 0.0
+  }
+ ],
  "cells": 2052,
  "hla": [
   "HLA-A*02:01",
@@ -329,15 +395,6 @@
    "peptide": "IARELHQL"
   },
   {
-   "allele": "HLA-B*08:01",
-   "cancer": 82,
-   "cells": 82,
-   "gene": "ELANE",
-   "ic50_nm": 106.9,
-   "mutation": "ELANE_Q194P",
-   "peptide": "LVRGRPAGV"
-  },
-  {
    "allele": "HLA-A*03:01",
    "cancer": 82,
    "cells": 82,
@@ -345,6 +402,15 @@
    "ic50_nm": 106.9,
    "mutation": "ZNF362_S217L",
    "peptide": "ILALGETAK"
+  },
+  {
+   "allele": "HLA-B*08:01",
+   "cancer": 82,
+   "cells": 82,
+   "gene": "ELANE",
+   "ic50_nm": 106.9,
+   "mutation": "ELANE_Q194P",
+   "peptide": "LVRGRPAGV"
   },
   {
    "allele": "HLA-A*02:01",

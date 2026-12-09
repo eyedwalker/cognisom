@@ -7,6 +7,10 @@ neoantigens:
     what_a_t_cell_sees.png    one tumour, two candidate targets, every
                               cell coloured by the share of its surface
                               class I carrying that peptide
+    why_a_cell_is_visible.png four real cells, each neighbouring pair
+                              differing in exactly one of the three
+                              things that decide whether a T cell for
+                              one peptide can see a cell at all
     candidate_targets.png     every peptide the tumour displays, ranked
                               by predicted affinity, against the share
                               of the tumour that displays it
@@ -45,6 +49,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import textwrap
 from collections import Counter
 from typing import Any, Dict, List
 
@@ -158,16 +163,23 @@ def run(out_dir: str) -> Dict[str, Any]:
             "MHCflurry predictor is on this interpreter: the PWM fallback "
             "is not what these figures are about.")
 
+    # Tie-broken by peptide. sorted() is stable, but what it is stable
+    # OVER is a Counter filled by iterating a SET of sequences, and set
+    # order over strings varies with the per-process hash seed. Two
+    # peptides tie at 106.9 nM in the shipped run and swapped places
+    # between two runs of the same seed -- harmless there because the
+    # tie sits at index 35 and candidate_targets.png draws the top 15,
+    # and silent the day a tie lands on that boundary instead.
     rows = sorted((dict(peptide=s, cells=cover[s], cancer=len(cancer),
                         **detail[s]) for s in cover),
-                  key=lambda r: r["ic50_nm"])
+                  key=lambda r: (r["ic50_nm"], r["peptide"]))
 
     # The two the first figure compares, picked for the contrast that
     # matters rather than by name: the tightest binder of all, against
     # the loosest one the WHOLE tumour displays.
     strong = rows[0]["peptide"]
     weak = max((r for r in rows if r["cells"] == len(cancer)),
-               key=lambda r: r["ic50_nm"])["peptide"]
+               key=lambda r: (r["ic50_nm"], r["peptide"]))["peptide"]
 
     manifest: Dict[str, Any] = dict(
         seed=SEED, hours=HOURS,
@@ -427,6 +439,262 @@ def draw_candidates(manifest, out_path: str, top: int = 15) -> str:
     return out_path
 
 
+# ── The mechanism figure ─────────────────────────────────────────────
+#
+# The tissue figure above shows the CONSEQUENCE: which cells a T cell
+# for one peptide can see. It cannot show WHY any particular cell is
+# pale, and there are three different reasons with three different
+# meanings. This figure decomposes the product on four real cells.
+#
+# 100 squares is ONE NORMAL CELL'S surface class I, so every card is
+# drawn on the same scale and the count of dark squares IS
+# `mhc1 x occupancy` on a 0-100 scale -- a product shown as an area,
+# which is the encoding a product deserves.
+
+GRID_N, GRID_COLS = 100, 10
+
+#: The three states a square can be in are NESTED, not categorical:
+#: capacity contains the class I this cell has, which contains the share
+#: of it holding one peptide. So they are one hue, light to dark, and
+#: the check that matters is lightness monotonicity -- 0.949, 0.827,
+#: 0.344 -- rather than the categorical band.
+#:
+#: ABSENT is drawn as an UNFILLED outline rather than a third fill.
+#: Measured: NONE_GREY against TISSUE is 12.3 OKLab dE x100 under
+#: normal vision, below the floor of 15, and in a grid of equal squares
+#: colour would be carrying that distinction alone -- unlike the tissue
+#: panels, where the same pair also differs in dot size. Fill against
+#: no-fill is a secondary encoding, and an absent slot ought to look
+#: absent. The two FILLED states then separate at 47.6 at worst
+#: (protanopia) and 49.6 under normal vision.
+HOLDING = "#083674"        # ramp top: class I carrying THIS peptide
+OTHER = NONE_GREY          # class I, carrying something else
+ABSENT_EDGE = GRID         # class I this cell does not have
+
+
+def _pick_cards(manifest) -> List[Dict[str, Any]]:
+    """The four cells the mechanism figure draws, by a stable rule.
+
+    Each adjacent pair isolates exactly one variable:
+
+        1 -> 2   class I            a healthy cell against a cancer cell
+        2 -> 3   occupancy          ONE cell under two peptides
+        2 -> 4   carriage           two cancer cells, one peptide
+
+    Cards 2 and 3 are the SAME CELL, which is checkable rather than
+    asserted: the two stages are two writes of one cell list, so index
+    i names one cell in both, and the card records its
+    ``bio:cell:id``.
+
+    "Median by mhc1, tie-broken by id" rather than "the most extreme" so
+    that a card is a typical member of its group and the figure does not
+    quietly select for the point it makes.
+    """
+    from cognisom.biousd import standard as biousd
+
+    stages = {s["tag"]: s for s in manifest["stages"]}
+    read = {tag: biousd.read_cells(s["path"]) for tag, s in stages.items()}
+
+    def col(tag, name, cast):
+        return np.array([cast(v) for v in read[tag][name]])
+
+    kind = col("strong", "bio:cell:type", str)
+    ids = col("strong", "bio:cell:id", str)
+    mhc = col("strong", "bio:cell:mhc1", float)
+
+    def median_of(mask: np.ndarray) -> int:
+        chosen = sorted(np.flatnonzero(mask),
+                        key=lambda i: (mhc[i], ids[i]))
+        return int(chosen[len(chosen) // 2])
+
+    cancer = kind == "cancer"
+    carrier = cancer & (col("strong", "bio:cell:peptide", str) != "")
+    normal_i = median_of(kind == "normal")
+    carrier_i = median_of(carrier)
+    other_i = median_of(cancer & ~carrier)
+
+    plan = (
+        ("Healthy prostate cell", normal_i, "strong",
+         "carries no variant, so there is no neoantigen to load",
+         "Nothing to see — and this is why the target is selective"),
+        ("Cancer cell, tight binder", carrier_i, "strong",
+         "class I already down to a third, but what is left is full",
+         "Visible — a CD8 clone for this peptide can engage it"),
+        ("The same cell, weak binder", carrier_i, "weak",
+         "same cell, same class I, a peptide that loads poorly",
+         "Nearly invisible — the grooves mostly hold something else"),
+        ("Cancer cell, not a carrier", other_i, "strong",
+         "a cancer cell the subclone never reached",
+         "Invisible — it never carried the variant at all"),
+    )
+
+    cards: List[Dict[str, Any]] = []
+    for title, i, tag, note, verdict in plan:
+        occupancy = float(col(tag, "bio:cell:peptideOccupancy", float)[i])
+        class_i = float(col(tag, "bio:cell:mhc1", float)[i])
+        # The grid caps at a normal cell's worth. Normal class I sits a
+        # little over 1.0 in this run (1.0006-1.0739), so the cap bites
+        # on card 1 by a few percent; the printed number is the real one.
+        present = int(round(min(class_i, 1.0) * GRID_N))
+        # A card whose cell displays nothing must not record the
+        # STAGE's allele, gene and affinity as if they were the cell's.
+        # The figure never prints them for such a card, but the manifest
+        # is read as a provenance record, and it would be telling a
+        # reader that a healthy cell has an IC50.
+        displayed = str(col(tag, "bio:cell:peptide", str)[i])
+        cards.append(dict(
+            title=title, cell=ids[i], kind=str(kind[i]),
+            peptide=displayed,
+            allele=stages[tag]["allele"] if displayed else None,
+            ic50_nm=stages[tag]["ic50_nm"] if displayed else None,
+            gene=stages[tag]["gene"] if displayed else None,
+            note=note, verdict=verdict,
+            mhc1=class_i, occupancy=occupancy,
+            visible=class_i * occupancy, present=present,
+            holding=int(round(class_i * occupancy * GRID_N))))
+    return cards
+
+
+def _grid(ax, present: int, holding: int) -> None:
+    """One cell's class I as GRID_N squares, filled from the bottom up."""
+    from matplotlib.patches import FancyBboxPatch
+
+    rows = GRID_N // GRID_COLS
+    for slot in range(GRID_N):
+        row, column = divmod(slot, GRID_COLS)
+        # Bottom-up, so the grid reads as a vessel filling rather than
+        # as text. A half-full card is then obvious at a glance.
+        y = rows - 1 - row
+        if slot < holding:
+            face, edge = HOLDING, SURFACE
+        elif slot < present:
+            face, edge = OTHER, SURFACE
+        else:
+            face, edge = "none", ABSENT_EDGE
+        ax.add_patch(FancyBboxPatch(
+            (column + 0.11, y + 0.11), 0.78, 0.78,
+            boxstyle="round,pad=0,rounding_size=0.14",
+            linewidth=0.9, facecolor=face, edgecolor=edge, zorder=2))
+
+    ax.set_xlim(-0.08, GRID_COLS + 0.08)
+    ax.set_ylim(-0.08, rows + 0.08)
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for side in ("top", "right", "left", "bottom"):
+        ax.spines[side].set_visible(False)
+
+
+def draw_why_a_cell_is_visible(manifest, out_path: str) -> str:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import FancyBboxPatch
+
+    cards = _pick_cards(manifest)
+    manifest["cards"] = cards
+
+    fig, axes = plt.subplots(1, 4, figsize=(14.4, 8.2), facecolor=SURFACE)
+    fig.subplots_adjust(left=0.035, right=0.975, top=0.675, bottom=0.355,
+                        wspace=0.30)
+
+    for ax, card in zip(axes, cards):
+        _grid(ax, card["present"], card["holding"])
+
+        ax.text(0.0, 1.20, card["title"], transform=ax.transAxes,
+                fontsize=11.8, color=INK, fontweight="bold", va="bottom")
+        label = (f"cell {card['cell']} · {card['peptide']} at "
+                 f"{card['ic50_nm']:,.1f} nM on {card['allele']}"
+                 if card["peptide"] else f"cell {card['cell']}")
+        ax.text(0.0, 1.125, label, transform=ax.transAxes, fontsize=8.5,
+                color=MUTED, va="bottom")
+        ax.text(0.0, 1.045, card["note"], transform=ax.transAxes,
+                fontsize=8.6, color=INK, va="bottom")
+
+        # The headline count. Denominator is always GRID_N, never the
+        # cell's own class I, because comparability between cards is the
+        # whole reason the grid is a fixed size.
+        ax.text(0.0, -0.075, f"{card['holding']}", transform=ax.transAxes,
+                fontsize=27, color=HOLDING if card["holding"] else MUTED,
+                fontweight="bold", va="top", ha="left")
+        # Stacked rather than set beside the number: placing "of 100" at
+        # an x offset meant guessing the width of a 1- or 2-digit
+        # numeral at 27pt, and the two-digit card ran them together.
+        ax.text(0.0, -0.205, f"of {GRID_N} squares", transform=ax.transAxes,
+                fontsize=9.6, color=MUTED, va="top", ha="left")
+        ax.text(0.0, -0.272,
+                f"class I {card['mhc1']:.3f}  ×  loaded "
+                f"{card['occupancy']:.3f}", transform=ax.transAxes,
+                fontsize=8.8, color=MUTED, va="top", family="monospace")
+        # matplotlib's wrap=True wraps to the FIGURE, not to the axes, so
+        # every verdict ran straight into the next card's. Wrapped here
+        # to the card's own width instead.
+        ax.text(0.0, -0.345, textwrap.fill(card["verdict"], 36),
+                transform=ax.transAxes, fontsize=9.4, color=INK, va="top",
+                linespacing=1.45)
+
+    fig.text(0.035, 0.955,
+             "Why a T cell sees one cell and not the next",
+             fontsize=17.5, color=INK, fontweight="bold")
+    fig.text(0.035, 0.906,
+             "Each square is a hundredth of a healthy cell's surface "
+             "class I. Dark squares carry the peptide named above them — "
+             "so the count is `bio:cell:mhc1 × bio:cell:peptideOccupancy` "
+             "out of 100, read back out of the Bio-USD stage.",
+             fontsize=10.2, color=MUTED, linespacing=1.5)
+    fig.text(0.035, 0.845,
+             f"SU2C {manifest['patient']} · four real cells of the "
+             f"{manifest['cells']:,} in one seeded run · the healthy cell "
+             "differs in both; after it, each neighbouring pair changes "
+             "exactly one thing — loading, then carriage.",
+             fontsize=9.6, color=INK, linespacing=1.5)
+
+    fig.legend(handles=[
+        Line2D([], [], marker="s", color="none", markerfacecolor=HOLDING,
+               markeredgecolor=SURFACE, markersize=10,
+               label="class I carrying this peptide"),
+        Line2D([], [], marker="s", color="none", markerfacecolor=OTHER,
+               markeredgecolor=SURFACE, markersize=10,
+               label="class I carrying something else"),
+        Line2D([], [], marker="s", color="none", markerfacecolor="none",
+               markeredgecolor="#bdbdbd", markersize=10,
+               label="class I this cell does not have")],
+        loc="lower left", bbox_to_anchor=(0.035, 0.150), ncol=3,
+        frameon=False, fontsize=9.4, labelcolor=INK, handletextpad=0.6,
+        columnspacing=2.4)
+
+    fig.text(0.035, 0.105,
+             textwrap.fill(
+                 "What this figure claims is DISPLAY, not death. "
+                 "Occupancy multiplies the T-cell kill signal in "
+                 "tcell_kill.py, but it is off by default in shipped "
+                 "presets and the shipped recognition gate treats every "
+                 "peptide as recognised, so a dark square means a clone "
+                 "for that peptide COULD engage the cell — not that the "
+                 "cell dies.", 176),
+             fontsize=8.2, color=INK, va="top", linespacing=1.5)
+    fig.text(0.035, 0.040,
+             textwrap.fill(
+                 "Cancer cells are seeded at 0.3 of normal surface class "
+                 "I: a fixed starting value in the model, not a "
+                 "measurement. No cell here takes the fourth route, "
+                 "class-I LOSS, because FOUNDER_HLA_LOH_FRACTION defaults "
+                 "to 0.0 — McGranahan 2017 reports HLA LOH in 40% of "
+                 "tumours, but the share of CELLS carrying it inside one "
+                 "tumour is the quantity this needs and was not found, so "
+                 "the model declines to invent it. Carriage is "
+                 f"{SUBCLONAL_FRACTION:.0%} of founders. Affinities are "
+                 "MHCflurry 2.1 predictions on this patient's own "
+                 "variants; the HLA panel is a population default.", 200),
+             fontsize=7.6, color=MUTED, va="top", linespacing=1.55)
+
+    fig.savefig(out_path, dpi=190, facecolor=SURFACE,
+                bbox_inches="tight", pad_inches=0.16)
+    plt.close(fig)
+    return out_path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default="cognisom/dashboard/assets",
@@ -443,14 +711,29 @@ def main() -> int:
         print(f"  {stage['tag']:7s} {stage['peptide']} "
               f"{stage['ic50_nm']:.1f} nM  {stage['carriers']} carriers")
 
+    def _report_cards() -> None:
+        for card in manifest.get("cards", ()):
+            print(f"  cell {card['cell']:>6s}  {card['kind']:6s} "
+                  f"class I {card['mhc1']:.3f} x loaded "
+                  f"{card['occupancy']:.3f} = {card['visible']:.3f}  "
+                  f"{card['holding']:3d}/{card['present']:3d} squares  "
+                  f"{card['title']}")
+
     first = draw_what_a_t_cell_sees(
         manifest, os.path.join(args.out, "what_a_t_cell_sees.png"))
+    # Drawn after the tissue figure because it explains it, and before
+    # the manifest is written because it DECIDES part of the manifest:
+    # which four cells it drew.
+    mechanism = draw_why_a_cell_is_visible(
+        manifest, os.path.join(args.out, "why_a_cell_is_visible.png"))
     second = draw_candidates(
         manifest, os.path.join(args.out, "candidate_targets.png"))
 
     # The manifest is the figures' provenance: it names the run that
     # produced the committed PNGs, so a reader can tell whether a figure
     # is still the one this code draws.
+    _report_cards()
+
     recorded = {k: v for k, v in manifest.items() if k != "stages"}
     recorded["stages"] = [{k: v for k, v in s.items() if k != "path"}
                           for s in manifest["stages"]]
@@ -465,7 +748,7 @@ def main() -> int:
             except OSError:
                 pass
 
-    for path in (first, second, manifest_path):
+    for path in (first, mechanism, second, manifest_path):
         print(f"wrote {path}")
     return 0
 
