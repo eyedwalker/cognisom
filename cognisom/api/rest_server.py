@@ -446,8 +446,23 @@ def health_check():
 
 
 @app.route('/api/auth/register', methods=['POST'])
+@_require_permission("admin:users")
 def api_register():
-    """Register a new user account."""
+    """Create a user account. Requires admin:users.
+
+    This was the one unguarded mutating route on the API, and it was
+    unreachable only because the deploy never published port 5000, so
+    nginx returned 502 for every /api/ path. Publishing that port to fix
+    the 502 would have made anonymous account creation live on the public
+    internet -- and a registered user gets UserRole.RESEARCHER, which
+    carries simulation:run and simulation:export over a single global
+    engine shared by every caller.
+
+    Production signup is Cognito; this file-backed store is a parallel
+    one. So account creation here is an administrative act, not a public
+    one: admin:users is held by ADMIN and ORG_ADMIN and NOT by
+    RESEARCHER, so a self-serve account cannot mint further accounts.
+    """
     if not _AUTH_ENABLED:
         return jsonify({'error': 'Auth not available'}), 503
 
