@@ -422,3 +422,65 @@ print(json.dumps(dict(file=biousd.__file__, known=biousd.schema_is_known(),
     out = json.loads(run.stdout.strip().splitlines()[-1])
     assert out["file"].startswith(str(site)) and out["known"] and out["plugin_exists"]
     assert out["status"] == 0
+
+
+def test_the_readme_cli_block_is_what_the_tools_actually_print(tmp_path):
+    """The README's sample verdict drifted three minor versions unseen.
+
+    It showed ``CONFORMS to Bio-USD 0.2.0 ... 0 warning(s)`` while the
+    real verdict for its own example was 0.5.0 with four -- the two
+    pairs of optional primvars added since. Every other README check
+    here is a substring match (``f"v{VERSION}" in text``), and a
+    substring match cannot see a stale number sitting next to a fresh
+    one. This is the published README on the mirror: the first thing a
+    stranger reads.
+
+    So: build the scene from the cells the README itself tells a reader
+    to write, run both tools, and hold every field of the quoted
+    verdict to the value the tools compute.
+    """
+    text = (PKG / "README.md").read_text()
+
+    block = re.search(r"```python\n(.*?)```", text, re.S)
+    assert block, "the README has lost its python example"
+    cells = None
+    for node in ast.walk(ast.parse(block.group(1))):
+        if (isinstance(node, ast.Call)
+                and getattr(node.func, "attr", "") == "write_cells"):
+            cells = ast.literal_eval(node.args[1])
+    assert cells, "the README's example no longer calls write_cells with literal cells"
+
+    path = tmp_path / "scene.usdc"
+    biousd.write_cells(str(path), cells)
+    report = biousd.validate(str(path))
+    result = biousd.check_file(str(path))
+
+    claimed = re.search(
+        r"CONFORMS to Bio-USD (\S+) -- (\d+) population\(s\), (\d+) cells, "
+        r"(\d+) error\(s\), (\d+) warning\(s\)", text)
+    assert claimed, "the README has lost its biousd-validate verdict line"
+    version, pops, cells_n, errors, warnings = claimed.groups()
+    assert version == VERSION, f"README quotes {version}, package is {VERSION}"
+    assert int(pops) == report.populations
+    assert int(cells_n) == report.cells
+    assert int(errors) == len(report.errors)
+    assert int(warnings) == len(report.issues) - len(report.errors)
+
+    # The biousd-check line quotes the framework's own two counts.
+    framework = re.search(
+        r"OpenUSD validation framework: (\d+) validator\(s\), (\d+) finding\(s\)", text)
+    assert framework, "the README has lost its biousd-check framework line"
+    ran, findings = (int(g) for g in framework.groups())
+    assert ran == result.framework_validators
+    assert findings == len(result.framework)
+
+
+def test_the_readme_primvar_count_is_the_vocabularys(tmp_path):
+    """"declares the seven primvars" outlived two releases that added
+    four. The count is in vocabulary.py; spell it from there."""
+    words = {7: "seven", 9: "nine", 11: "eleven", 13: "thirteen"}
+    n = len(CELL_PRIMVARS)
+    assert n in words, f"no spelling for {n} primvars -- add it here and in the README"
+    text = (PKG / "README.md").read_text()
+    assert f"declares the {words[n]} primvars" in text, (
+        f"README does not say it declares the {words[n]} primvars ({n})")
