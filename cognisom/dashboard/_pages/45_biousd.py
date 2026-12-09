@@ -77,6 +77,33 @@ def _targets_caption(facts_path: Path) -> str:
         return tail
 
 
+def _mechanism_caption(facts_path: Path) -> str:
+    """The four cells the mechanism figure drew, from the manifest.
+
+    Reads the ``cards`` block the render script records. Falls back to
+    the claim that does not depend on the run, for the same reason
+    _targets_caption does: a caption that invented its numbers would be
+    worse than one that leaves them out.
+    """
+    tail = ("What a T cell for one peptide can see is `bio:cell:mhc1` "
+            "times `bio:cell:peptideOccupancy`, so the two columns come "
+            "as a pair. This is what the cell DISPLAYS, not whether it "
+            "dies. Research use only.")
+    try:
+        cards = json.loads(facts_path.read_text())["cards"]
+        same = [c for c in cards if c["kind"] == "cancer"]
+        shown = ", ".join(
+            f"{c['holding']}" for c in cards)
+        return (
+            f"Four real cells, left to right displaying {shown} "
+            f"hundredths of a healthy cell's class I. The middle two are "
+            f"one cell (#{same[0]['cell']}) under two peptides: same "
+            f"surface, different loading. {tail}"
+        )
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return tail
+
+
 # The exact code shown in the first example, executed below.
 WRITE_EXAMPLE = '''\
 import biousd
@@ -363,6 +390,7 @@ st.code(COGNISOM_EXAMPLE, language="python")
 # consumer needs.
 
 _TARGETS_PNG = _ASSETS / "what_a_t_cell_sees.png"
+_MECHANISM_PNG = _ASSETS / "why_a_cell_is_visible.png"
 _TARGETS_FACTS = _ASSETS / "target_figures.json"
 
 if _TARGETS_PNG.exists():
@@ -370,16 +398,30 @@ if _TARGETS_PNG.exists():
     st.markdown(
         "A stage carrying `bio:cell:peptide` and "
         "`bio:cell:peptideOccupancy`, drawn by reading those two "
-        "columns back out of the file. One tumour, shown twice for two "
+        "columns back out of the file. What a T cell specific for one "
+        "peptide can see is the two columns multiplied \u2014 "
+        "`bio:cell:mhc1 \u00d7 bio:cell:peptideOccupancy` \u2014 so a "
+        "cell can go dark two different ways: by shedding class I from "
+        "its surface, or by loading little of *that* peptide onto the "
+        "class I it keeps. One column alone cannot tell those two "
+        "apart, which is why 0.5.0 adds a pair rather than a single "
+        "number."
+    )
+
+    # Mechanism before consequence. The tissue figure below shows WHICH
+    # cells a T cell can see; it cannot show why any one of them is
+    # pale, and there are three different reasons with three different
+    # meanings. This one decomposes the product on four single cells.
+    if _MECHANISM_PNG.exists():
+        st.image(str(_MECHANISM_PNG), use_container_width=True)
+        st.caption(_mechanism_caption(_TARGETS_FACTS))
+
+    st.markdown(
+        "Across a whole tumour the same two columns decide which cells "
+        "a given target reaches. One tumour, shown twice for two "
         "candidate targets from the same patient: a tight binder that "
         "only part of the tumour carries, and a weak binder that all of "
-        "it carries. What a T cell specific for one peptide can see is "
-        "the two columns multiplied \u2014 `bio:cell:mhc1 \u00d7 "
-        "bio:cell:peptideOccupancy` \u2014 so a cell can go dark two "
-        "different ways: by shedding class I from its surface, or by "
-        "loading little of *that* peptide onto the class I it keeps. "
-        "One column alone cannot tell those two apart, which is why "
-        "0.5.0 adds a pair rather than a single number."
+        "it carries."
     )
     st.image(str(_TARGETS_PNG), use_container_width=True)
     st.caption(_targets_caption(_TARGETS_FACTS))
