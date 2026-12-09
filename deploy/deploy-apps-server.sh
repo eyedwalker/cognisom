@@ -281,6 +281,7 @@ info "Starting $CONTAINER..."
 # is created alongside the others above; this only says where to look.
 docker run -d --name "$CONTAINER" --restart unless-stopped \
   -p 8501:8501 \
+  -p 127.0.0.1:5000:5000 \
   -v "$DATA_DIR:/app/data" \
   -v "$EXPORTS_DIR:/app/exports" \
   -e AWS_REGION="$COGNITO_REGION" \
@@ -308,6 +309,22 @@ done
 [ "${STATUS:-}" = "healthy" ] || { echo "ERROR: not healthy after 150s"; docker logs --tail 30 "$CONTAINER"; exit 1; }
 
 curl -fsS -m 10 http://127.0.0.1:8501 >/dev/null && ok "Streamlit responding on 8501"
+
+# entrypoint.sh starts gunicorn on 5000 beside Streamlit, and nginx's
+# `location /api/` proxies to 127.0.0.1:5000 -- but this script published
+# only 8501, and had done since it was written on 2026-08-20. So every
+# /api/* path on cognisom.com answered 502 for the life of this script
+# while the API itself was healthy INSIDE the container.
+#
+# Nothing noticed because the container's own health check polls 5000
+# from within, where it always worked. A check that cannot see the
+# failure is worse than none: it reported green the whole time. This one
+# runs from the HOST, which is where nginx stands.
+curl -fsS -m 10 http://127.0.0.1:5000/api/health >/dev/null \
+  && ok "API responding on 5000 (what nginx proxies /api/ to)" \
+  || { echo "ERROR: /api/health unreachable from the host -- nginx will 502."
+       echo "Published ports:"; docker port "$CONTAINER"
+       docker logs --tail 20 "$CONTAINER"; exit 1; }
 echo
 ok "Deployed: $(docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep COGNISOM_GIT_SHA || echo 'sha unknown')"
 echo "Previous container retained as ${CONTAINER}-prev for rollback."
