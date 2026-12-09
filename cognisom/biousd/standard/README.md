@@ -71,12 +71,18 @@ print(table.n, table["bio:cell:ontologyTerm"])
 
 ```
 $ biousd-validate scene.usdc
-scene.usdc: CONFORMS to Bio-USD 0.2.0 -- 1 population(s), 2 cells, 0 error(s), 0 warning(s)
+scene.usdc: CONFORMS to Bio-USD 0.5.0 -- 1 population(s), 2 cells, 0 error(s), 4 warning(s)
+  WARNING primvar.optional         /World/Cells: bio:cell:oxygen not present
+  WARNING primvar.optional         /World/Cells: bio:cell:mhc1 not present
+  WARNING primvar.optional         /World/Cells: bio:cell:peptide not present
+  WARNING primvar.optional         /World/Cells: bio:cell:peptideOccupancy not present
 
 $ biousd-check scene.usdc
 scene.usdc
-  OpenUSD validation framework: 29 validator(s), 0 finding(s), biousdValidators among them
-  Bio-USD 0.2.0: 1 population(s), 2 cells, 0 error(s), 0 warning(s) (the same checks as the framework's biousdValidators above)
+  OpenUSD validation framework: 29 validator(s), 4 finding(s), biousdValidators among them
+    WARNING biousdValidators:CellPopulation.PrimvarOptional              /World/Cells: bio:cell:oxygen not present  [/World/Cells]
+    ... one per optional primvar the scene does not carry
+  Bio-USD 0.5.0: 1 population(s), 2 cells, 0 error(s), 4 warning(s) (the same checks as the framework's biousdValidators above)
   => CONFORMS
 ```
 
@@ -94,7 +100,7 @@ framework, with the reason (no Python registration before OpenUSD 26.05).
 
 `BioCellAPI` is a **codeless applied API schema** — a `plugInfo.json` and a
 `generatedSchema.usda` under [`plugin/`](plugin/), nothing to compile —
-that declares the seven primvars on a `PointInstancer`: their types,
+that declares the eleven primvars on a `PointInstancer`: their types,
 allowed tokens, documentation and `varying` interpolation. It is generated
 from `vocabulary.py` by `python -m biousd.build_plugin` (usdGenSchema in
 codeless mode), and a test holds the checked-in copy byte-identical to a
