@@ -85,7 +85,7 @@ class CellPopulationRenderer:
         x, y, z = positions[:, 0], positions[:, 1], positions[:, 2]
 
         # Colors
-        colors, colorbar_title = self._get_colors(active, color_by)
+        colors, colorbar_title, colour_domain = self._get_colors(active, color_by)
 
         # Sizes
         sizes = self._get_sizes(active, size_by)
@@ -124,17 +124,22 @@ class CellPopulationRenderer:
                 ))
         else:
             # Continuous colorscale
+            marker = dict(
+                size=sizes,
+                color=colors,
+                colorscale="Viridis",
+                opacity=0.8,
+                colorbar=dict(title=colorbar_title),
+                line=dict(width=0.5, color="white"),
+            )
+            if colour_domain is not None:
+                # A fixed domain, so the colour states the level rather than
+                # the cell's rank among whoever else is in the frame.
+                marker["cmin"], marker["cmax"] = colour_domain
             fig.add_trace(go.Scatter3d(
                 x=x, y=y, z=z,
                 mode="markers",
-                marker=dict(
-                    size=sizes,
-                    color=colors,
-                    colorscale="Viridis",
-                    opacity=0.8,
-                    colorbar=dict(title=colorbar_title),
-                    line=dict(width=0.5, color="white"),
-                ),
+                marker=marker,
                 text=hover,
                 hoverinfo="text",
             ))
@@ -201,22 +206,54 @@ class CellPopulationRenderer:
         return self.render(cells, **kwargs)
 
     def _get_colors(self, cells, color_by):
+        """Colours, the colourbar title, and the colour DOMAIN.
+
+        The third element is ``(cmin, cmax)`` for a quantity whose scale
+        means something absolutely, or ``None`` to let Plotly fit the
+        colourscale to the data.
+
+        ``mhc1`` must not be fitted to the data. It is a fraction of the
+        cell type's unperturbed surface level -- ``core.antigen_presentation``
+        documents it as "in [0, 1]", and it is the product of an archetype
+        baseline (max 1.0) and a hypoxic factor that only multiplies
+        downwards, with IFN-gamma upregulation explicitly not modelled, so
+        it cannot exceed 1. Fitted to the data instead, the colour encoded
+        each cell's RANK WITHIN THE FRAME:
+
+        * a tumour measured at 0.312-0.329 -- a spread of 0.017 -- painted
+          the full dark-to-bright range, and looked identical to a
+          population genuinely spanning 0.05 to 1.0;
+        * cancer cells span 0.112-0.300 and immune cells 0.373-1.000, so in
+          a cancer-dominated frame the MOST immune-escaped cells rendered
+          brightest. That inverts the reading of the one variable this
+          platform exists to study;
+        * and the same colour meant different levels in two frames of one
+          run, so nothing could be compared across time, arms or runs.
+        """
         if color_by == "type":
             return [CELL_TYPE_COLORS.get(c.get("cell_type", "normal"), "#9E9E9E")
-                    for c in cells], "Cell Type"
+                    for c in cells], "Cell Type", None
         elif color_by == "phase":
             return [PHASE_COLORS.get(c.get("phase", "G1"), "#9E9E9E")
-                    for c in cells], "Phase"
+                    for c in cells], "Phase", None
         elif color_by == "oxygen":
-            return [c.get("oxygen", 0.21) for c in cells], "O2"
+            return [c.get("oxygen", 0.21) for c in cells], "O2", None
         elif color_by == "glucose":
-            return [c.get("glucose", 5.0) for c in cells], "Glucose (mM)"
+            return [c.get("glucose", 5.0) for c in cells], "Glucose (mM)", None
         elif color_by == "atp":
-            return [c.get("atp", 1000) for c in cells], "ATP"
+            return [c.get("atp", 1000) for c in cells], "ATP", None
         elif color_by == "mhc1":
-            return [c.get("mhc1_expression", 1.0) for c in cells], "MHC-I"
+            # A cell carrying no MHC-I value is NOT drawn as fully visible.
+            # The old default was 1.0, which is the most flattering reading
+            # available -- "this cell presents normally to a T cell" -- for
+            # a cell whose presentation was never modelled. NaN serialises
+            # to null, so Plotly leaves the marker off the colourscale
+            # rather than placing it at the top of one.
+            return ([float(c["mhc1_expression"]) if c.get("mhc1_expression") is not None
+                     else float("nan") for c in cells],
+                    "MHC-I surface (1 = unperturbed)", (0.0, 1.0))
         else:
-            return ["#4CAF50"] * len(cells), ""
+            return ["#4CAF50"] * len(cells), "", None
 
     def _get_sizes(self, cells, size_by):
         if size_by == "volume":
@@ -239,8 +276,13 @@ class CellPopulationRenderer:
         ]
         if cell.get("mutations"):
             lines.append(f"Mutations: {', '.join(cell['mutations'])}")
-        if cell.get("mhc1_expression") is not None:
-            lines.append(f"MHC-I: {cell['mhc1_expression']:.2f}")
+        mhc1 = cell.get("mhc1_expression")
+        if mhc1 is not None:
+            # A NaN here means presentation was not modelled for this cell.
+            # Saying so beats printing "MHC-I: nan", and beats omitting the
+            # line, which reads as a cell that simply has no MHC-I.
+            lines.append("MHC-I: not modelled" if mhc1 != mhc1
+                         else f"MHC-I: {mhc1:.2f} of unperturbed")
         return "<br>".join(lines)
 
     @staticmethod
