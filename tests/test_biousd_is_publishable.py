@@ -484,3 +484,41 @@ def test_the_readme_primvar_count_is_the_vocabularys(tmp_path):
     text = (PKG / "README.md").read_text()
     assert f"declares the {words[n]} primvars" in text, (
         f"README does not say it declares the {words[n]} primvars ({n})")
+
+
+def test_the_citation_and_readme_agree_on_this_versions_doi():
+    """A release mints a version DOI, and two files have to learn it.
+
+    The DOI does not exist until Zenodo archives the GitHub release, so
+    there is always a window where CITATION.cff and the README say the
+    current version is not archived yet. That is honest while it lasts
+    and wrong afterwards, and for 0.2.0 -> 0.5.0 it lasted six weeks
+    because nothing noticed. This does not check Zenodo -- it has no
+    network -- it checks that the two documents tell the same story.
+    """
+    citation = (PKG / "CITATION.cff").read_text()
+    readme = (PKG / "README.md").read_text()
+
+    # The version DOI for exactly this release, if CITATION.cff claims one.
+    mine = re.search(
+        r"value:\s*(10\.5281/zenodo\.\d+)\s*\n\s*description:\s*"
+        rf'"Version DOI for {re.escape(VERSION)}\.',
+        citation)
+
+    if mine is None:
+        # Not archived yet. Then neither file may claim it is.
+        assert f"Version DOI for {VERSION}" not in citation
+        assert "is archived as" not in readme, (
+            "the README announces an archive that CITATION.cff does not list")
+        return
+
+    doi = mine.group(1)
+    assert doi in readme, (
+        f"CITATION.cff lists {doi} as the {VERSION} version DOI, "
+        "but the README does not mention it")
+    assert "is not archived yet" not in readme, (
+        f"the README still says {VERSION} is unarchived while CITATION.cff "
+        f"lists {doi}")
+    # The concept DOI must stay the thing we tell people to cite.
+    assert 'doi: 10.5281/zenodo.23603569' in citation
+    assert "concept DOI" in readme

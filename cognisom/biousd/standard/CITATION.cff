@@ -10,8 +10,11 @@ identifiers:
     value: 10.5281/zenodo.23603569
     description: "Concept DOI: resolves to the latest archived version."
   - type: doi
+    value: 10.5281/zenodo.25018466
+    description: "Version DOI for 0.5.0."
+  - type: doi
     value: 10.5281/zenodo.23700359
-    description: "Version DOI for 0.2.0. The 0.5.0 version DOI is assigned by Zenodo on release and is not yet known; the concept DOI above always resolves to the latest."
+    description: "Version DOI for 0.2.0."
   - type: doi
     value: 10.5281/zenodo.23603570
     description: "Version DOI for 0.1.2."
