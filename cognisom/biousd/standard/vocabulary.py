@@ -33,7 +33,7 @@ from typing import Dict, Optional, Tuple
 
 #: Semantic version of the vocabulary. A stage records the version it
 #: was written to in its layer data as ``bio:version``.
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 #: The codeless applied API schema that declares the primvars below on a
 #: PointInstancer (since 0.2.0). Its identifier is what a file carries in
@@ -82,16 +82,50 @@ PROFILE_V1 = "biousd.profile_v1"
 #: in micrometres; this is what ``metersPerUnit`` must say.
 METERS_PER_UNIT = 1e-6
 
+#: Every ontology this vocabulary knows, and where each resolves. The
+#: bases were checked one by one against EBI OLS4 on 2026-12-10, because
+#: an IRI base is exactly the kind of string that is retyped once and
+#: believed forever: ``EFO`` is the one that is NOT an OBO PURL, and
+#: guessing ``purl.obolibrary.org/obo/EFO_`` would have produced a URL
+#: that looks right and 404s.
+ONTOLOGY_PREFIXES: Dict[str, str] = {
+    # Cell identity -- ``bio:cell:ontologyTerm``.
+    "CL": "http://purl.obolibrary.org/obo/CL_",
+    "NCIT": "http://purl.obolibrary.org/obo/NCIT_",
+    # Sample description -- ``bio:sample:*`` (0.6.0).
+    "NCBITaxon": "http://purl.obolibrary.org/obo/NCBITaxon_",
+    "UBERON": "http://purl.obolibrary.org/obo/UBERON_",
+    "MONDO": "http://purl.obolibrary.org/obo/MONDO_",
+    "PATO": "http://purl.obolibrary.org/obo/PATO_",
+    "HsapDv": "http://purl.obolibrary.org/obo/HsapDv_",
+    "MmusDv": "http://purl.obolibrary.org/obo/MmusDv_",
+    "ZFS": "http://purl.obolibrary.org/obo/ZFS_",
+    "WBls": "http://purl.obolibrary.org/obo/WBls_",
+    "FBdv": "http://purl.obolibrary.org/obo/FBdv_",
+    "EFO": "http://www.ebi.ac.uk/efo/EFO_",
+}
+
+#: The prefixes a ``bio:cell:ontologyTerm`` may carry. NARROWER than
+#: :data:`ONTOLOGY_PREFIXES` on purpose: a cell's identity is a cell
+#: type, so an anatomical or disease term there is a category error that
+#: a reader would nonetheless believe. Widening this set is the kind of
+#: convenience that turns "this cell is a prostate gland" into data.
+CELL_CURIE_PREFIXES: Tuple[str, ...] = ("CL", "NCIT")
+
 #: The ontology prefixes a ``bio:cell:ontologyTerm`` may carry, and
 #: where each resolves. Both are OBO-registered. The value is a CURIE
 #: such as ``CL:0000625``; an empty string means "identity not
 #: asserted", which is honest and a reader can handle, where a wrong
 #: term is a citation that will be believed.
 CURIE_PREFIXES: Dict[str, str] = {
-    "CL": "http://purl.obolibrary.org/obo/CL_",
-    "NCIT": "http://purl.obolibrary.org/obo/NCIT_",
-}
-CURIE_RE = re.compile(r"^(CL|NCIT):[0-9A-Za-z]+$")
+    prefix: ONTOLOGY_PREFIXES[prefix] for prefix in CELL_CURIE_PREFIXES}
+CURIE_RE = re.compile(
+    r"^(" + "|".join(CELL_CURIE_PREFIXES) + r"):[0-9A-Za-z]+$")
+
+#: The shape of a CURIE, with no opinion on the prefix. Used to read the
+#: prefix off a value so it can be checked against the set the key in
+#: hand allows -- which differs per key, so one regex cannot do it.
+TERM_RE = re.compile(r"^([A-Za-z][0-9A-Za-z]*):([0-9A-Za-z]+)$")
 
 #: Coarse lineage tokens, for a renderer that has only the token.
 #: ``normal`` is a state, not a lineage, and carries no ontology term;
@@ -199,13 +233,102 @@ PRIMVARS_BY_NAME: Dict[str, Primvar] = {p.name: p for p in CELL_PRIMVARS}
 REQUIRED_PRIMVARS: Tuple[str, ...] = tuple(
     p.name for p in CELL_PRIMVARS if p.required)
 
-#: Keys a writer may set in the root layer's ``customLayerData``.
-LAYER_DATA: Dict[str, str] = {
+#: What kind of thing a sample is. The first three are the closed set
+#: of CZI's cross-modality schema 1.0.0; ``in silico`` is Bio-USD's own
+#: and has no counterpart there. It is here because the alternative is
+#: worse: without it a simulated population is INDISTINGUISHABLE from an
+#: unannotated measured one, and a prediction that cannot be told from a
+#: measurement is the failure mode this whole convention exists to avoid.
+#: A stage carrying it is not submittable as cross-modality-conforming
+#: until that schema gains the term; :data:`CZI_TISSUE_TYPES` is kept
+#: beside it so a consumer can tell which values are theirs.
+CZI_TISSUE_TYPES: Tuple[str, ...] = ("tissue", "organoid", "cell culture")
+TISSUE_TYPES: Tuple[str, ...] = CZI_TISSUE_TYPES + ("in silico",)
+
+
+@dataclass(frozen=True)
+class SampleKey:
+    """One descriptive-metadata key in the root layer's custom data."""
+
+    name: str
+    description: str
+    #: Ontology prefixes the value may carry; empty for a token key.
+    prefixes: Tuple[str, ...] = ()
+    #: Allowed values, for a key whose value is a token, not a CURIE.
+    tokens: Optional[Tuple[str, ...]] = None
+    #: The field this maps to in CZI's cross-modality schema 1.0.0.
+    cross_modality: str = ""
+
+
+#: Descriptive metadata: what the population is a sample OF, as opposed
+#: to what it contains. New in 0.6.0, every key OPTIONAL -- a stage that
+#: asserts nothing about its provenance is conforming, because a writer
+#: that does not know the answer must be able to stay silent rather than
+#: guess, and a guessed UBERON term is a citation that will be believed.
+#:
+#: The keys are the REQUIRED fields of CZI's cross-modality schema 1.0.0
+#: (Approved; https://github.com/chanzuckerberg/data-guidance), chosen so
+#: that a Bio-USD stage can be described in the vocabulary their
+#: federated data service indexes on, without a translation table. That
+#: schema pairs each term id with a human-readable label it annotates
+#: itself ("System MUST annotate"); Bio-USD carries only the TERM. A
+#: label beside a CURIE is derivable from it, and a derivable value
+#: stored twice is a value that goes stale beside a fresh one -- which is
+#: exactly how this package shipped a README quoting 0.2.0 for six weeks.
+SAMPLE_KEYS: Tuple[SampleKey, ...] = (
+    SampleKey("bio:sample:organismTerm",
+              "Species the sample is of, as an NCBI Taxonomy CURIE. "
+              "`NCBITaxon:9606` is Homo sapiens.",
+              prefixes=("NCBITaxon",),
+              cross_modality="organism_ontology_term_id"),
+    SampleKey("bio:sample:tissueTerm",
+              "Anatomical site, as an Uberon CURIE. `UBERON:0002367` is "
+              "prostate gland.",
+              prefixes=("UBERON",),
+              cross_modality="tissue_ontology_term_id"),
+    SampleKey("bio:sample:tissueType",
+              "What kind of thing the sample is.",
+              tokens=TISSUE_TYPES,
+              cross_modality="tissue_type"),
+    SampleKey("bio:sample:diseaseTerm",
+              "Disease state, as a Mondo CURIE, or `PATO:0000461` "
+              "(normal) for an unaffected sample.",
+              prefixes=("MONDO", "PATO"),
+              cross_modality="disease_ontology_term_id"),
+    SampleKey("bio:sample:developmentStageTerm",
+              "Developmental stage, as a CURIE from the stage ontology "
+              "of the organism. `HsapDv:0000087` is human adult stage.",
+              prefixes=("HsapDv", "MmusDv", "ZFS", "WBls", "FBdv"),
+              cross_modality="development_stage_ontology_term_id"),
+    SampleKey("bio:sample:assayTerm",
+              "Measurement the sample came from, as an Experimental "
+              "Factor Ontology CURIE. Absent on a simulated stage, "
+              "which came from no assay.",
+              prefixes=("EFO",),
+              cross_modality="assay_ontology_term_id"),
+)
+
+SAMPLE_KEYS_BY_NAME: Dict[str, SampleKey] = {k.name: k for k in SAMPLE_KEYS}
+
+#: The prefix every descriptive key sits under. A key that starts with
+#: it and is not in the vocabulary is a typo or a private extension, and
+#: either way a consumer should be told rather than silently ignore it.
+SAMPLE_NAMESPACE = "bio:sample:"
+
+#: The keys that are not descriptive metadata: the version and the
+#: colour ramp a writer may record for a viewer.
+CORE_LAYER_DATA: Dict[str, str] = {
     "bio:version": "The vocabulary version the stage was written to. Required.",
     "bio:colourBy": "Name of the per-cell field driving displayColor, if one is.",
     "bio:colourMin": "Lower end of the colour ramp, in that field's units.",
     "bio:colourMax": "Upper end of the colour ramp, in that field's units.",
 }
+
+#: Keys a writer may set in the root layer's ``customLayerData``: the
+#: core keys above plus every descriptive key, so this one mapping stays
+#: the answer to "what may appear here".
+LAYER_DATA: Dict[str, str] = dict(CORE_LAYER_DATA)
+LAYER_DATA.update({k.name: k.description for k in SAMPLE_KEYS})
 
 #: Vessel lineage tokens. A lymphatic is in the list because a cell
 #: that enters one LEAVES the tissue, which is a different event from
@@ -378,6 +501,10 @@ VALIDATOR_CODES: Dict[str, Tuple[str, str]] = {
                       "Error: `customLayerData` has no `bio:version`. Warning: it names "
                       "a different major version than this validator."),
     "layer.colourRange": ("warning", "`bio:colourBy` is set without `bio:colourMin`/`Max`."),
+    "layer.sample": ("error", "A `bio:sample:*` value is empty, is not a CURIE from "
+                              "that key's ontology, or is a token outside its set."),
+    "layer.sampleKey": ("warning", "A `bio:sample:*` key is not in the vocabulary "
+                                   "(a typo, or a private extension)."),
     "carrier.none": ("error", "No PointInstancer is a cell population."),
     "carrier.protoIndices": ("error", "`protoIndices` has a different length than `positions`."),
     "carrier.prototypes": ("error", "A `protoIndex` is outside the prototypes relationship."),
@@ -437,12 +564,55 @@ def is_curie(value: str) -> bool:
 
 
 def iri_for(curie: str) -> Optional[str]:
-    """Expand a CURIE to the IRI it resolves at, or ``None``."""
+    """Expand a CURIE to the IRI it resolves at, or ``None``.
+
+    Reads :data:`ONTOLOGY_PREFIXES`, so it expands a sample's Uberon or
+    Mondo term as well as a cell's. That is wider than what
+    :func:`is_curie` accepts, and deliberately so: expanding a term is
+    not asserting it belongs on a cell.
+    """
     if not curie or ":" not in curie:
         return None
     prefix, local = curie.split(":", 1)
-    base = CURIE_PREFIXES.get(prefix)
+    base = ONTOLOGY_PREFIXES.get(prefix)
     return f"{base}{local}" if base else None
+
+
+def term_prefix(value: str) -> Optional[str]:
+    """The ontology prefix of ``value``, or ``None`` if it is not a CURIE."""
+    match = TERM_RE.match(value or "")
+    return match.group(1) if match else None
+
+
+def sample_problem(name: str, value: object) -> Optional[str]:
+    """Why ``value`` is not a legal value for descriptive key ``name``.
+
+    ``None`` means it is legal. ONE implementation, shared by the writer
+    (which refuses) and the validator (which reports), because two
+    copies of a rule drift into two rules -- this package already found
+    its own writer and schema file disagreeing on an attribute each.
+    """
+    key = SAMPLE_KEYS_BY_NAME.get(name)
+    if key is None:
+        return f"{name} is not a Bio-USD descriptive key"
+    text = str(value)
+    if not text:
+        return (f"{name} is empty; omit the key instead. Unlike a per-cell "
+                "primvar there is no slot here that has to be filled, so "
+                "silence is available and is honest")
+    if key.tokens is not None:
+        if text not in key.tokens:
+            return (f"{name} is {text!r}; must be one of "
+                    + ", ".join(repr(t) for t in key.tokens))
+        return None
+    prefix = term_prefix(text)
+    if prefix is None:
+        return (f"{name} is {text!r}; must be a CURIE of the form "
+                "Prefix:0000001")
+    if prefix not in key.prefixes:
+        return (f"{name} is {text!r}; its ontology must be one of "
+                + ", ".join(key.prefixes))
+    return None
 
 
 def render_spec_markdown() -> str:
@@ -470,8 +640,71 @@ def render_spec_markdown() -> str:
         "| key | meaning |",
         "|---|---|",
     ]
-    for key, meaning in LAYER_DATA.items():
+    for key, meaning in CORE_LAYER_DATA.items():
         lines.append(f"| `{key}` | {meaning} |")
+    lines += [
+        "",
+        "It may also carry the descriptive keys of the next section. No "
+        "other `bio:`-prefixed key is defined; a consumer should ignore "
+        "one it does not know rather than fail on it.",
+        "",
+        "## Descriptive metadata (0.6.0)",
+        "",
+        "What the population is a sample **of**, as opposed to what it "
+        "contains. Every key is optional and sits in the root layer's "
+        "`customLayerData`: a stage that asserts nothing about its "
+        "provenance is conforming, because a writer that does not know "
+        "the answer must be able to stay silent instead of guessing, and "
+        "a guessed anatomy term is a citation that will be believed. "
+        "When a key IS present it must hold a CURIE from the ontologies "
+        "listed for it, or the token given; an empty value is an error "
+        "rather than a shrug, because omitting the key already says "
+        "that.",
+        "",
+        "The keys are the REQUIRED fields of the Chan Zuckerberg "
+        "Initiative's [cross-modality schema 1.0.0]"
+        "(https://github.com/chanzuckerberg/data-guidance/blob/main/"
+        "standards/cross-modality/1.0.0/schema.md) (status: Approved), so "
+        "a Bio-USD stage can be described in the vocabulary their "
+        "federated data service indexes on without a translation table. "
+        "That schema pairs each term id with a human-readable label it "
+        "annotates itself; Bio-USD carries only the term, because a "
+        "label is derivable from its CURIE and a derivable value stored "
+        "twice is one that goes stale beside a fresh one.",
+        "",
+        "| key | value | ontologies | cross-modality 1.0.0 |",
+        "|---|---|---|---|",
+    ]
+    for k in SAMPLE_KEYS:
+        if k.tokens is not None:
+            value = ", ".join(f"`{t}`" for t in k.tokens)
+            ontologies = "—"
+        else:
+            value = "CURIE"
+            ontologies = ", ".join(f"`{pfx}`" for pfx in k.prefixes)
+        lines.append(f"| `{k.name}` | {value} | {ontologies} "
+                     f"| `{k.cross_modality}` |")
+    lines += [
+        "",
+        f"`{SAMPLE_KEYS_BY_NAME['bio:sample:tissueType'].name}` is the one "
+        "place Bio-USD departs from that schema. Its closed set there is "
+        + ", ".join(f"`{t}`" for t in CZI_TISSUE_TYPES) + ", and none of "
+        "those describes a simulated population. `in silico` is this "
+        "vocabulary's own value: a stage carrying it is **not** "
+        "submittable as cross-modality-conforming until that schema "
+        "gains the term. It exists anyway because the alternative is "
+        "worse — with no such value a simulated population is "
+        "indistinguishable from an unannotated measured one, and a "
+        "prediction that cannot be told from a measurement is the "
+        "failure this convention exists to prevent.",
+        "",
+        "Where each ontology resolves:",
+        "",
+        "| prefix | resolves at |",
+        "|---|---|",
+    ]
+    for prefix in sorted({pfx for k in SAMPLE_KEYS for pfx in k.prefixes}):
+        lines.append(f"| `{prefix}` | `{ONTOLOGY_PREFIXES[prefix]}` |")
     lines += [
         "",
         "## Carrier",
