@@ -471,8 +471,25 @@ def test_the_readme_cli_block_is_what_the_tools_actually_print(tmp_path):
         r"OpenUSD validation framework: (\d+) validator\(s\), (\d+) finding\(s\)", text)
     assert framework, "the README has lost its biousd-check framework line"
     ran, findings = (int(g) for g in framework.groups())
-    assert ran == result.framework_validators
-    assert findings == len(result.framework)
+    if result.biousd_in_framework:
+        assert ran == result.framework_validators
+        assert findings == len(result.framework)
+    else:
+        # The README quotes the stack the package ships against, where
+        # usd-core is pinned at 26.11. Before OpenUSD 26.05 there is no
+        # Python validator registration, so Bio-USD's validators are
+        # advertised and inert and the framework runs its builtins alone --
+        # 13, not 29. The nightly usd-25 lane hit exactly that.
+        #
+        # This is not a blind skip. The counts the inert case produces are
+        # still asserted, so a README quoting 13 fails on the pinned lane
+        # and a 25.x run cannot pass a README that drifted the other way.
+        assert "26.05" in result.biousd_framework_reason, result.biousd_framework_reason
+        assert result.framework_validators < ran, (
+            f"{result.framework_validators} validators ran without Bio-USD's, "
+            f"which is not fewer than the {ran} the README quotes")
+        assert not result.framework_codes, (
+            f"Bio-USD findings {result.framework_codes} without registration")
 
 
 def test_the_readme_primvar_count_is_the_vocabularys(tmp_path):

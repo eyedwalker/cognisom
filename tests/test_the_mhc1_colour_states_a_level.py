@@ -142,14 +142,31 @@ def test_a_cell_with_no_mhc1_is_not_coloured_as_presenting():
     assert 1.0 not in [v for v in served if v is not None]
 
 
+def _mhc1_line(cell):
+    """The hover's MHC-I line alone.
+
+    Per-line, not a substring search over the whole hover. The original
+    version of this test asserted ``"not modelled" not in zero`` across
+    the entire text, which held only while MHC-I was the one quantity
+    that said it: once oxygen, glucose and ATP stopped substituting
+    flattering defaults for missing values and said "not modelled" too,
+    a cell with a real MHC-I of 0.0 tripped it. The assertion was always
+    meant to be about the MHC-I line.
+    """
+    text = CellPopulationRenderer._hover_text(cell)
+    lines = [l for l in text.split("<br>") if l.startswith("MHC-I:")]
+    assert len(lines) == 1, (lines, text)
+    return lines[0]
+
+
 def test_the_hover_distinguishes_unmodelled_from_zero():
     """0.0 MHC-I is complete immune escape -- a real measurement. "Not
     modelled" is a different statement and must read differently."""
-    text = CellPopulationRenderer._hover_text(
-        {"cell_type": "cancer", "mhc1_expression": float("nan")})
-    assert "not modelled" in text
-    zero = CellPopulationRenderer._hover_text(
-        {"cell_type": "cancer", "mhc1_expression": 0.0})
+    unmodelled = _mhc1_line({"cell_type": "cancer",
+                             "mhc1_expression": float("nan")})
+    assert "not modelled" in unmodelled
+
+    zero = _mhc1_line({"cell_type": "cancer", "mhc1_expression": 0.0})
     assert "0.00" in zero and "not modelled" not in zero
 
 

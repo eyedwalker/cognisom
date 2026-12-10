@@ -34,6 +34,33 @@ PHASE_COLORS = {
 }
 
 
+#: Continuous per-cell quantities whose ABSENCE used to be drawn as the
+#: most flattering value available: oxygen defaulted to 0.21 (arterial),
+#: glucose to 5.0 (blood) and ATP to 1000 (the seeded pool). A cell the
+#: engine never gave a value is not a well-supplied cell, and three
+#: defaults said it was. NaN serialises to null, so Plotly leaves the
+#: marker off the colourscale instead of placing it at the top.
+def _levels(cells, key):
+    """``key`` off every cell, with NaN where the engine recorded none."""
+    out = []
+    for c in cells:
+        v = c.get(key)
+        out.append(float("nan") if v is None else float(v))
+    return out
+
+def _hover_level(cell, key, label, places):
+    """One hover line, distinguishing "not modelled" from a low value.
+
+    ``f"{cell.get('oxygen', 0):.3f}"`` printed **0.000** for a cell the
+    engine never gave an oxygen value -- anoxic, which is the reading that
+    kills a cell, for missing data. A NaN that reached it printed "nan".
+    """
+    v = cell.get(key)
+    if v is None or v != v:
+        return f"{label}: not modelled"
+    return f"{label}: {float(v):.{places}f}"
+
+
 class CellPopulationRenderer:
     """Render cell populations as interactive 3D Plotly figures.
 
@@ -237,11 +264,36 @@ class CellPopulationRenderer:
             return [PHASE_COLORS.get(c.get("phase", "G1"), "#9E9E9E")
                     for c in cells], "Phase", None
         elif color_by == "oxygen":
-            return [c.get("oxygen", 0.21) for c in cells], "O2", None
+            # Oxygen, glucose and ATP share MHC-I's old defect -- the
+            # colour is a rank within the frame -- but none of the three
+            # can be given a fixed domain from what the renderer is
+            # handed, and each for its own checked reason. They stay
+            # fitted, and the title says so rather than letting a fitted
+            # scale read as an absolute one.
+            #
+            # OXYGEN: the engine has more than one unit convention for it.
+            # The Krogh path writes a fraction of atmosphere, clamped to
+            # the run's arterial_O2 (vascular_module, default 0.21); the
+            # field path writes the oxygen field's own units, and that
+            # code documents its minimum as "14.06 mmHg". cell["oxygen"]
+            # arrives here with no unit tag, so a domain of (0, 0.21)
+            # would leave every mmHg run saturated solid at the top --
+            # worse than fitting, not better.
+            return (_levels(cells, "oxygen"), "O2 (scale fits this frame)", None)
         elif color_by == "glucose":
-            return [c.get("glucose", 5.0) for c in cells], "Glucose (mM)", None
+            # GLUCOSE: one unit throughout (mM), but the ceiling is a run
+            # parameter -- delivery drives each cell asymptotically toward
+            # arterial_glucose (default 5.0, blood). Pinning 5.0 would
+            # clip any run configured above it.
+            return (_levels(cells, "glucose"),
+                    "Glucose, mM (scale fits this frame)", None)
         elif color_by == "atp":
-            return [c.get("atp", 1000) for c in cells], "ATP", None
+            # ATP: no absolute scale exists to pin. CellularModule's
+            # _update_metabolism accumulates it (+100/h aerobic, +50/h
+            # glycolytic), floors it at zero and never caps it, in no
+            # stated unit. The default 1000.0 is a seed value, not a
+            # maximum.
+            return (_levels(cells, "atp"), "ATP (scale fits this frame)", None)
         elif color_by == "mhc1":
             # A cell carrying no MHC-I value is NOT drawn as fully visible.
             # The old default was 1.0, which is the most flattering reading
@@ -270,9 +322,9 @@ class CellPopulationRenderer:
         lines = [
             f"Type: {cell.get('cell_type', '?')}",
             f"Phase: {cell.get('phase', '?')}",
-            f"O2: {cell.get('oxygen', 0):.3f}",
-            f"Glucose: {cell.get('glucose', 0):.2f}",
-            f"ATP: {cell.get('atp', 0):.0f}",
+            _hover_level(cell, "oxygen", "O2", 3),
+            _hover_level(cell, "glucose", "Glucose", 2),
+            _hover_level(cell, "atp", "ATP", 0),
         ]
         if cell.get("mutations"):
             lines.append(f"Mutations: {', '.join(cell['mutations'])}")
