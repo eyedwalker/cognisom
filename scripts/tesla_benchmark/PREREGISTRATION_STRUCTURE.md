@@ -129,3 +129,54 @@ decides whether the pilot ran at all.
 Whether a T cell exists for any of these peptides. The platform's TCR recognition gate is a
 hash that ignores predicted affinity, and it would ignore a structural score identically. A
 confidently folded complex is a statement about geometry, not about a repertoire.
+
+---
+
+## Amendment 1 -- 2026-12-10, still before any complex has been folded
+
+Reading the `fold_all_atom` API reference turned up a response field this document assumed did
+not exist. The amendment is recorded rather than silently applied, and it is only admissible
+because **no fold has been run and no score has been seen**: the same change made after a
+number existed would be the tuning this document exists to prevent.
+
+### What changed: ipTM can be read per chain pair
+
+`fold_all_atom` accepts `include_pair_chains_iptm`, and returns `pair_chains_iptm`, a C x C
+matrix over the complex's chains. For the three-chain construct that is a 3 x 3 matrix, so the
+**peptide-to-heavy-chain** interface score can be read on its own, separately from the
+heavy-chain-to-beta-2-microglobulin interface that the original argument said would swamp it.
+
+This does **not** retract P3. P3 is a claim about *global* ipTM, which remains the single
+number the API returns by default and remains confounded for exactly the reason stated: the
+dominant interface in this complex is invariant across all 608 rows. P3 stands as written.
+
+### Added, with a band, before any data
+
+- **P5.** The **peptide-to-heavy-chain** entry of `pair_chains_iptm` has a coefficient of
+  variation across the 608 complexes **at or above 0.10** -- that is, unlike global ipTM it is
+  *not* near-constant. P3 and P5 together test the confound explanation rather than assuming
+  it: if global ipTM is flat and the peptide-chain entry varies, the stated reason for P3 is
+  confirmed. **If both are flat, the explanation in this document is wrong** and the right
+  conclusion is that the model is not resolving the peptide interface at all, which is a
+  different and more interesting finding than a null.
+
+### What deliberately did NOT change
+
+- **The three arms stay three.** C1, C2 and CONTROL are unchanged, and the peptide-chain ipTM
+  is a *reported secondary*, not a fourth ranking arm. Adding arms multiplies the chance that
+  one of them clears a band by luck, and three positives out of four arms would be reported as
+  one finding and three attempts -- which is worth less than one arm and one prediction.
+- **The primary score stays mean peptide pLDDT.** It was chosen because the peptide is the
+  variable part and the part the label is about. That reasoning is not improved by a new field
+  being available.
+- **P4 stays measured on the pilot's own folds.** `fold_max_accuracy` would be a better
+  construct check -- generated MSA, five seeded folds -- and the 13 heavy chains fit inside its
+  25-per-day limit in a single day. It will be run as *independent corroboration*, reported
+  separately. It does not replace P4, because what P4 has to establish is that the construct
+  submitted in the pilot is right, and that can only be checked on the pilot's own submissions.
+
+### One cost note
+
+`include_pae` and `include_pair_chains_iptm` both default to `false`. They must be set on every
+submission, because a re-fold to collect a field that was not requested the first time would
+break the "one fold per (allele, peptide)" rule in a way that looks innocent.
