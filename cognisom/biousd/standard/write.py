@@ -23,7 +23,7 @@ the file a 0.1 writer produced plus two metadata entries it ignores.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -31,7 +31,8 @@ from .api_schema import apply_api, apply_field_api, apply_vessel_api
 from .profiles import write_claims
 from .vocabulary import (
     CELL_PHASES, CELL_PRIMVARS, CELL_TYPES, FIELD_ATTRS, FIELD_UNITS,
-    METERS_PER_UNIT, VERSION, VESSEL_PRIMVARS, VESSEL_TYPES, is_curie)
+    METERS_PER_UNIT, SAMPLE_KEYS_BY_NAME, VERSION, VESSEL_PRIMVARS,
+    VESSEL_TYPES, is_curie, sample_problem)
 
 DEFAULT_INSTANCER = "/World/Cells"
 DEFAULT_PROTOTYPE = "/Prototypes/cell"
@@ -77,6 +78,29 @@ def _token(value: Any, allowed: Sequence[str], default: str) -> str:
     return text if text in allowed else default
 
 
+def sample_layer_data(sample: Optional[Mapping[str, Any]]) -> Dict[str, str]:
+    """``sample`` as layer data, REFUSING anything the vocabulary rejects.
+
+    A bad descriptive value is not clamped, defaulted or dropped the way
+    an out-of-set cell token is, because the two failures are not alike.
+    A wrong cell token mislabels one instance in a population a consumer
+    can see; a wrong ``bio:sample:*`` value is a claim about where the
+    whole file came from, it will be read as a citation, and it is in
+    range by construction, so no later check can catch it. Raise here,
+    at the one point where the caller still knows what it meant.
+    """
+    if not sample:
+        return {}
+    out: Dict[str, str] = {}
+    for name in sorted(sample):
+        problem = sample_problem(name, sample[name])
+        if problem is not None:
+            known = ", ".join(sorted(SAMPLE_KEYS_BY_NAME))
+            raise ValueError(f"{problem}. Descriptive keys are: {known}")
+        out[name] = str(sample[name])
+    return out
+
+
 def write_cells(path: str, cells: Iterable[Any], *,
                 up_axis: str = "Y",
                 instancer_path: str = DEFAULT_INSTANCER,
@@ -86,7 +110,8 @@ def write_cells(path: str, cells: Iterable[Any], *,
                 vessels: Optional[Iterable[Any]] = None,
                 fields: Optional[Iterable[Dict[str, Any]]] = None,
                 vessels_path: str = DEFAULT_VESSELS,
-                fields_path: str = DEFAULT_FIELDS
+                fields_path: str = DEFAULT_FIELDS,
+                sample: Optional[Mapping[str, Any]] = None
                 ) -> WriteReport:
     """Write ``cells`` to ``path`` as a conforming Bio-USD stage.
 
@@ -96,6 +121,11 @@ def write_cells(path: str, cells: Iterable[Any], *,
     would leave a consumer to re-register them. Each field is a dict of
     the keyword arguments :func:`write_field` takes -- ``name``,
     ``values``, ``units``, ``origin``, ``spacing``.
+
+    ``sample`` is the 0.6.0 descriptive metadata: a mapping of
+    ``bio:sample:*`` keys to ontology terms saying what the population
+    is a sample OF. Optional, and an unknown key or a term from the
+    wrong ontology raises rather than being quietly dropped.
     """
     from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
@@ -109,6 +139,7 @@ def write_cells(path: str, cells: Iterable[Any], *,
     stage.SetDefaultPrim(world.GetPrim())
 
     layer_data: Dict[str, Any] = {"bio:version": VERSION}
+    layer_data.update(sample_layer_data(sample))
     if colour_by:
         layer_data["bio:colourBy"] = str(colour_by)
         if colour_range is not None and len(colour_range) == 2:
@@ -252,7 +283,8 @@ def write_cells(path: str, cells: Iterable[Any], *,
 
 def write_vessels(path: str, vessels: Iterable[Any], *,
                   up_axis: str = "Y",
-                  curves_path: str = DEFAULT_VESSELS) -> WriteReport:
+                  curves_path: str = DEFAULT_VESSELS,
+                  sample: Optional[Mapping[str, Any]] = None) -> WriteReport:
     """Write ``vessels`` to ``path`` as a conforming Bio-USD stage.
 
     Each vessel needs a ``start`` and an ``end`` (or a ``points``
@@ -268,6 +300,11 @@ def write_vessels(path: str, vessels: Iterable[Any], *,
     must convert before calling: ``flow_rate`` and ``capillary_id`` are
     deliberately NOT read, so passing a simulator's cell-level object
     straight in fails loudly rather than writing a 476x unit error.
+
+    ``sample`` is the 0.6.0 descriptive metadata: a mapping of
+    ``bio:sample:*`` keys to ontology terms saying what the population
+    is a sample OF. Optional, and an unknown key or a term from the
+    wrong ontology raises rather than being quietly dropped.
     """
     from pxr import Sdf, Usd, UsdGeom, Vt
 
@@ -278,7 +315,9 @@ def write_vessels(path: str, vessels: Iterable[Any], *,
     UsdGeom.SetStageMetersPerUnit(stage, METERS_PER_UNIT)
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
-    stage.GetRootLayer().customLayerData = {"bio:version": VERSION}
+    layer_data: Dict[str, Any] = {"bio:version": VERSION}
+    layer_data.update(sample_layer_data(sample))
+    stage.GetRootLayer().customLayerData = layer_data
     if not vessels:
         stage.GetRootLayer().Save()
         return report
@@ -410,13 +449,19 @@ def _author_vessels(stage, vessels, curves_path, report) -> None:
 def write_field(path: str, name: str, values, *,
                 units: str, origin, spacing,
                 up_axis: str = "Y",
-                fields_path: str = DEFAULT_FIELDS) -> WriteReport:
+                fields_path: str = DEFAULT_FIELDS,
+                sample: Optional[Mapping[str, Any]] = None) -> WriteReport:
     """Write one sampled scalar field to ``path``.
 
     ``values`` may be a 3-D array, in which case its shape IS the grid
     size and it is flattened X FASTEST for you -- which is the one thing
     a caller is most likely to get wrong by hand, because numpy's own
     ``ravel`` on an ``(nx, ny, nz)`` array puts z fastest.
+
+    ``sample`` is the 0.6.0 descriptive metadata: a mapping of
+    ``bio:sample:*`` keys to ontology terms saying what the population
+    is a sample OF. Optional, and an unknown key or a term from the
+    wrong ontology raises rather than being quietly dropped.
     """
     from pxr import Usd, UsdGeom
 
@@ -426,7 +471,9 @@ def write_field(path: str, name: str, values, *,
     UsdGeom.SetStageMetersPerUnit(stage, METERS_PER_UNIT)
     world = UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(world.GetPrim())
-    stage.GetRootLayer().customLayerData = {"bio:version": VERSION}
+    layer_data: Dict[str, Any] = {"bio:version": VERSION}
+    layer_data.update(sample_layer_data(sample))
+    stage.GetRootLayer().customLayerData = layer_data
     _author_field(stage, name, values, units=units, origin=origin,
                   spacing=spacing, fields_path=fields_path, report=report)
     report.claims_prim = write_claims(stage, cells=False, fields=True)
