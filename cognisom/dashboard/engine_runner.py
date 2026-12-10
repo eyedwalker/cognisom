@@ -645,6 +645,11 @@ class EngineRunner:
         #: existed every cancer cell carried KRAS_G12D on a generic HLA
         #: panel whoever the patient was. See patient_engine.
         self.patient_inputs = None
+        #: Filled by build(): which displayed peptides the T cells were
+        #: given clones for, and when none were, why. Inert while
+        #: tcr_specificity is 'hash' -- see
+        #: ImmuneModule.target_the_displayed_peptides.
+        self.targeting_report = None
         #: Filled by build(): which of the patient's mutations reached the
         #: cancer cells' MHC-I, and which bound nothing on their alleles.
         self.presentation_report: Optional[Dict[str, Any]] = None
@@ -924,6 +929,17 @@ class EngineRunner:
             cellular = self.engine.modules.get("cellular")
             if self.patient_inputs is not None and cellular is not None:
                 self.presentation_report = cellular.present_patient_mutations()
+
+            # ... and the peptides it just put on those cells reach the
+            # T cells. The repertoire is built during initialize(), which
+            # runs BEFORE presentation, so the targets cannot be known at
+            # construction time -- which is how tcell_target_peptides came
+            # to be a config key nothing outside immune_module ever set.
+            # assign_cognate draws nothing, so this moves no random
+            # stream and cannot shift a later event in the run.
+            immune_mod = self.engine.modules.get("immune")
+            if immune_mod is not None and cellular is not None:
+                self.targeting_report = immune_mod.target_the_displayed_peptides()
 
         # Subscribe to events we want to capture
         self._subscribe_events()
