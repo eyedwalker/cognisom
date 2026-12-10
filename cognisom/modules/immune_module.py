@@ -1217,6 +1217,83 @@ class ImmuneModule(SimulationModule):
         """Link to cellular module for target access"""
         self.cellular_module = cellular_module
 
+    def target_the_displayed_peptides(
+            self, limit: Optional[int] = None) -> Dict[str, Any]:
+        """Give the repertoire clones for the peptides the tumour displays.
+
+        THE MISSING WIRE. ``tcell_target_peptides`` was the only way to
+        tell this module which neoantigen its T cells are specific for,
+        and nothing outside this file ever set it -- it defaulted to ``()``
+        in every run. Meanwhile the pipeline predicts, scores and ranks
+        this patient's neoantigens, and the cancer cells carry them in
+        ``mhc1_displayed_peptides``. Two finished halves, no connection:
+        the same shape as the molecular link ``_link_modules`` documents.
+
+        So the targets are read from what the tumour is ACTUALLY
+        displaying rather than passed in by hand. Ranked by
+        ``presentation_score``, which is the score the TESLA benchmark
+        measured this pipeline's ranking on -- not a new choice.
+
+        Returns what happened, including the inert case, because "no
+        clone was assigned" is a result worth reading.
+
+        INERT UNDER THE HASH GATE, on purpose. ``assign_cognate`` refuses
+        there (the hash gate already recognises everything, so an
+        assignment would promise a targeting experiment and deliver
+        nothing), and the shipped default is still ``hash``. This method
+        therefore changes no existing run: it reports that it did
+        nothing, and why. Flipping the default is a separate change with
+        its own re-baseline.
+        """
+        report: Dict[str, Any] = {
+            "specificity": self.tcr_specificity,
+            "targeted": {},
+            "peptides_displayed": 0,
+            "clones_per_peptide": self.tcell_target_clones,
+            "reason": "",
+        }
+        if self._tcr_repertoire is None:
+            report["reason"] = "no TCR repertoire on this module"
+            return report
+        if self.cellular_module is None:
+            report["reason"] = ("no cellular module linked, so there are no "
+                                "cells to read a displayed peptide from")
+            return report
+
+        # Best presentation per distinct sequence: one peptide displayed
+        # by many cells is one target, and the strongest presentation of
+        # it is the one that decides its rank.
+        best: Dict[str, float] = {}
+        for cell in self.cellular_module.cells.values():
+            if cell.cell_type != 'cancer':
+                continue
+            for pres in getattr(cell, 'mhc1_displayed_peptides', []) or []:
+                seq = str(pres.peptide.sequence)
+                score = float(pres.presentation_score)
+                if score > best.get(seq, -1.0):
+                    best[seq] = score
+        report["peptides_displayed"] = len(best)
+        if not best:
+            report["reason"] = "no cancer cell is displaying a peptide"
+            return report
+
+        if self.tcr_specificity != SPECIFICITY_COGNATE:
+            report["reason"] = (
+                f"tcr_specificity={self.tcr_specificity!r}: the hash gate "
+                "already recognises every peptide, so assigning clones "
+                "would change nothing. Nothing was assigned.")
+            return report
+
+        ranked = sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))
+        if limit is not None:
+            ranked = ranked[:int(limit)]
+        for seq, score in ranked:
+            ids = self._tcr_repertoire.assign_cognate(
+                seq, n_clones=self.tcell_target_clones)
+            report["targeted"][seq] = {"clones": list(ids),
+                                       "presentation_score": score}
+        return report
+
     def set_stress(
         self,
         stress_level: Optional[float] = None,
