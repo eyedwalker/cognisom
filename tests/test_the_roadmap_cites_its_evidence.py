@@ -19,6 +19,7 @@ because that page tells strangers the code works.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -211,3 +212,30 @@ def test_the_page_says_how_the_audit_can_be_dated():
     assert "COGNISOM_GIT_SHA" in page, (
         "the page does not stamp the commit it was generated from")
     assert "/commit/" in page, "the commit is not linked to the repository"
+
+
+def test_no_row_retypes_a_version_this_repo_already_knows():
+    """A version number in a row's prose is a copy, and copies drift.
+
+    The Bio-USD row read "Version 0.2.0, archived with a DOI." while the
+    package was 0.5.0 -- it had been wrong since 0.3.0 shipped, on a PUBLIC
+    page, because the number was a literal inside a sentence and nothing
+    ever compared it to the package. Same shape as the README's stale
+    verdict: a substring check cannot see a stale number sitting beside a
+    fresh one, so there has to be a check that knows the real value.
+
+    This asserts the live version is the one quoted, which a derived note
+    passes for free and a retyped one fails the next time either moves.
+    """
+    from cognisom.biousd.standard.vocabulary import VERSION
+
+    rows = [r for layer in LAYERS for r in layer.rows if "Bio-USD" in r.name]
+    assert rows, "the Bio-USD row has gone; this test needs re-pointing"
+    for row in rows:
+        assert f"Version {VERSION}" in row.note, (
+            f"the roadmap says {row.note!r}; Bio-USD is {VERSION}")
+        # And no OTHER version string, which is what a half-done edit
+        # leaves behind.
+        stale = re.findall(r"\b0\.\d+\.\d+\b", row.note)
+        assert set(stale) <= {VERSION}, (
+            f"the row also quotes {sorted(set(stale) - {VERSION})}")

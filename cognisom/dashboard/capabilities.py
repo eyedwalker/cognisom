@@ -24,6 +24,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
+# Read, not retyped. This row said "Version 0.2.0" for the six weeks the
+# package spent at 0.3.0, 0.4.0 and 0.5.0, on a PUBLIC page, because the
+# number was a literal in a sentence and nothing compared it to anything.
+# vocabulary.py imports only the standard library, so this costs the page
+# nothing and cannot drag usd-core into it.
+from cognisom.biousd.standard.vocabulary import VERSION as BIOUSD_VERSION
+
 BUILT = "built"
 PARTIAL = "partial"
 ABSENT = "absent"
@@ -455,7 +462,7 @@ LAYERS: Tuple[Layer, ...] = (
               ("tests/test_the_two_demo_videos_are_one_run.py",
                "tests/test_media_is_actually_served.py")),
             C("Bio-USD, an open standard for cells in OpenUSD", BUILT,
-              "Version 0.2.0, archived with a DOI.",
+              f"Version {BIOUSD_VERSION}, archived with a DOI.",
               ("tests/test_biousd_is_publishable.py",
                "tests/test_biousd_validators.py")),
             C("Live ray-traced viewer", PARTIAL,
