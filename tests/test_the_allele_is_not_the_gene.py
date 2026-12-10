@@ -155,6 +155,47 @@ def test_the_preregistration_fixes_a_falsifiable_band():
         assert f"**{marker}" in text, marker
 
 
+def test_the_amendment_is_dated_and_still_pre_data():
+    """An amendment is only admissible before any number exists.
+
+    The document must say so in its own heading, because a reader
+    cannot otherwise tell a pre-data amendment from a post-hoc one --
+    and that distinction is the whole value of the original.
+    """
+    text = PREREG.read_text()
+    assert "## Amendment 1 -- 2026-12-10, still before any complex has been folded" in text
+    assert "no fold has been run and no score has been seen" in text
+
+
+def test_the_amendment_adds_a_band_and_not_an_arm(manifest):
+    """P5 is falsifiable, and the three arms are still three.
+
+    A fourth ranking arm would multiply the chance that one clears its
+    band by luck. The amendment says so; this holds it to that.
+    """
+    text = PREREG.read_text()
+    assert "**P5" in text, "the amendment added a prediction with no marker"
+    assert "at or above 0.10" in text, "P5 has no band"
+    assert "The three arms stay three" in text
+    # No C3/C4 arm smuggled in beside the three the original fixed.
+    for ghost in ("**C3", "**C4"):
+        assert ghost not in text, f"{ghost} is a fourth arm"
+    assert "pair_chains_iptm" in text, \
+        "the amendment must name the field that prompted it"
+
+
+def test_p3_was_not_retracted_to_make_room_for_p5():
+    """The original prediction stands, or the amendment is a rescue.
+
+    P3 said global ipTM is confounded. The new field does not make that
+    false, and quietly dropping P3 would convert an amendment into a
+    second guess at the same question.
+    """
+    text = PREREG.read_text()
+    assert "P3 stands as written" in text
+    assert "**P3.**" in text, "P3's original statement was removed"
+
+
 def test_b2m_is_the_mature_chain_not_the_precursor():
     """P61769 is 119 residues including a 20-residue signal peptide."""
     assert len(ra.B2M_MATURE) == 99
