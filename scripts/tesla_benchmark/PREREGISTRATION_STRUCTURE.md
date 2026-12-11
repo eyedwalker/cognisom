@@ -180,3 +180,77 @@ dominant interface in this complex is invariant across all 608 rows. P3 stands a
 `include_pae` and `include_pair_chains_iptm` both default to `false`. They must be set on every
 submission, because a re-fold to collect a field that was not requested the first time would
 break the "one fold per (allele, peptide)" rule in a way that looks innocent.
+
+---
+
+## Amendment 2 -- 2026-12-10, still before any TESLA complex has been folded
+
+Amendment 1 was written against the hosted `fold_all_atom` API. The weights turn out to
+be public -- `biohub/ESMFold2.1-Fast`, MIT, ungated, the same model the endpoint serves
+-- and the pilot now runs locally on an Apple M5 Max. Running it locally exposed three
+choices this document had left open. Each is fixed here, **before any of the 608
+complexes has been folded**, because every one of them could otherwise be made after
+seeing a number.
+
+One complex has been folded: `GILGFVFTL` on A\*02:01, the influenza M1 58-66 epitope,
+**verified absent from `labels.tsv`**. It was folded to establish that the hardware
+works, and it is not one of the 608. No TESLA score exists.
+
+### Fix 1: P5 must name WHICH entry, because the matrix is not symmetric
+
+`pair_chains_iptm[c1][c2]` is a **max over the rows of chain `c2`**
+(`esm/models/esmfold2/model.py:704`), so the peptide-to-heavy-chain interface has **two
+different values**. On the test complex, with chain order `['A' heavy, 'B' B2M,
+'C' peptide]`:
+
+| | ->A heavy | ->B B2M | ->C peptide |
+|---|---|---|---|
+| **A** heavy | 0.9501 | 0.9413 | **0.8982** |
+| **B** B2M | 0.9741 | 0.9904 | 0.8838 |
+| **C** peptide | **0.9847** | 0.9711 | 0.9865 |
+
+**P5 is measured on `pair_chains_iptm[A][C]` -- `[0][2]`, the entry whose max runs over
+the PEPTIDE's rows.** The reason is stated before the data: the peptide is the only part
+of the construct that varies across the 608, so the entry computed from peptide rows is
+the one that *can* vary. `[C][A]` maxes over 284 invariant heavy-chain rows and is
+expected to be the flatter of the two for the same reason P3 expects global ipTM to be
+flat.
+
+`[C][A]` is **also reported**, as a secondary, every time `[A][C]` is reported. Reporting
+one and not the other is how a non-symmetric metric becomes two chances at one band.
+
+### Fix 2: the seed, the dropout and the device are part of the claim
+
+`ESMFold2InputBuilder.fold` defaults to **`lm_dropout=0.3`** -- the paper's
+folding-eval value -- documented as drawing a *fresh mask per loop*, which makes a
+repeat fold of the same input an ensemble member rather than a repetition. Measured:
+
+Four folds of the same complex on this machine. With `seed=0, lm_dropout=0.3`, two runs
+gave peptide-to-heavy ipTM **0.898201** and **0.898202**; with `seed=0, lm_dropout=0`,
+**0.900117** and **0.900159**. So **a seeded fold is reproducible to about 1e-5 but is
+NOT bit-identical**, and it is not bit-identical with dropout disabled either -- the
+residue is Metal reduction order, not sampling. At roughly 5e-5 relative that is some
+three orders of magnitude below the 0.10 coefficient of variation P5 tests, so "one
+fold" is well defined for this purpose. Changing `lm_dropout` from 0.3 to 0, however,
+moved the value by **1.9e-3** -- about forty times run-to-run noise -- so the dropout
+value is pinned here rather than left to a default that a future version could change.
+
+Fixed for the pilot: **`seed=0`, `lm_dropout=0.3`, `num_diffusion_samples=1`,
+`esmc_precision="fp32"`, `set_kernel_backend(None)`, `device="mps"`.** The run is
+recorded with these values and the `esm` package version. They are reported with any
+number this pilot produces.
+
+**MLX/Metal and MPS are not bit-identical to CUDA.** A re-run of this pilot against the
+hosted endpoint, or on an NVIDIA GPU, may differ in low-order digits and could move a
+borderline complex. That is disclosed, not hidden, and it is the reason the bands in P1,
+P2 and P5 are bands rather than point predictions.
+
+### What deliberately did NOT change
+
+- **The three arms stay three**, and P5 stays a reported secondary, not a fourth
+  ranking arm. Running locally removes a cost constraint, not a discipline.
+- **The primary score stays mean peptide pLDDT**, and P1-P4 stand exactly as written.
+  Nothing here is a second guess at a question the document already asked.
+- **One fold per (allele, peptide) still means one.** Local compute is nearly free --
+  the whole pilot is about 11 h -- and that makes this rule *easier* to break by
+  accident, not less important. A re-fold of any of the 608 is reported if it happens.

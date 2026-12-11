@@ -196,6 +196,71 @@ def test_p3_was_not_retracted_to_make_room_for_p5():
     assert "**P3.**" in text, "P3's original statement was removed"
 
 
+def test_amendment_2_is_dated_and_still_pre_tesla_data():
+    """The second amendment is only admissible before the 608 are folded.
+
+    One complex HAS been folded by now, deliberately not one of the 608,
+    so the heading has to make that distinction instead of claiming
+    nothing was ever run.
+    """
+    text = PREREG.read_text()
+    assert ("## Amendment 2 -- 2026-12-10, still before any TESLA complex "
+            "has been folded") in text
+    assert "GILGFVFTL" in text, \
+        "the amendment must name the complex that WAS folded"
+    assert "verified absent from `labels.tsv`" in text
+    assert "No TESLA score exists." in text
+
+
+def test_p5_names_one_iptm_entry_because_the_matrix_is_asymmetric():
+    """A non-symmetric metric with an unnamed entry is two shots at one band.
+
+    pair_chains_iptm[c1][c2] maxes over the rows of c2, so the
+    peptide-to-heavy interface has two values. The document must say
+    which one P5 is measured on, and must commit to reporting the other
+    alongside it.
+    """
+    text = PREREG.read_text()
+    assert "pair_chains_iptm` IS NOT SYMMETRIC" in text or \
+           "is not symmetric" in text.lower(), "the asymmetry is not stated"
+    assert "`pair_chains_iptm[A][C]`" in text, "P5's entry is not named"
+    assert "[0][2]" in text, "P5's entry is not named by index"
+    assert "max over peptide rows" in text or \
+        "max runs over\nthe PEPTIDE's rows" in text or \
+        "the entry whose max runs over" in text, \
+        "the reason for choosing that entry is not given"
+    # The other entry must be promised as a reported secondary.
+    assert "is **also reported**" in text, \
+        "the mirror entry is not promised as a secondary"
+
+
+def test_the_run_parameters_are_part_of_the_claim():
+    """Seed, dropout and device are pinned, and non-determinism is disclosed.
+
+    A fold that is not bit-reproducible is still usable, but only if the
+    document says so and says how far from identical it is.
+    """
+    text = PREREG.read_text()
+    for pin in ("`seed=0", "lm_dropout=0.3", 'esmc_precision="fp32"',
+                "set_kernel_backend(None)", 'device="mps"'):
+        assert pin in text, f"{pin} is not pinned"
+    assert "not bit-identical" in text.lower() or \
+        "NOT bit-identical" in text, "non-determinism is not disclosed"
+    assert "1.9e-3" in text, "the dropout sensitivity is not quoted"
+    assert "not bit-identical to CUDA" in text, \
+        "the device difference from the hosted path is not disclosed"
+
+
+def test_amendment_2_retracted_nothing():
+    """P1-P4 and the three arms survive the second amendment too."""
+    text = PREREG.read_text()
+    assert "P1-P4 stand exactly as written" in text
+    assert "The three arms stay three" in text
+    for ghost in ("**C3", "**C4"):
+        assert ghost not in text, f"{ghost} is a fourth arm"
+    assert "One fold per (allele, peptide) still means one" in text
+
+
 def test_b2m_is_the_mature_chain_not_the_precursor():
     """P61769 is 119 residues including a 20-residue signal peptide."""
     assert len(ra.B2M_MATURE) == 99
