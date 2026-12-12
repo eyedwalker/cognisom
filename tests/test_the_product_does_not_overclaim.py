@@ -34,6 +34,7 @@ reproducible in the repo."
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
@@ -52,9 +53,59 @@ def _text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def rendered_text(path: Path) -> str:
+    """The text a reader is shown, still aligned to the file's lines.
+
+    For a Python surface that is its string constants and nothing else,
+    because a page's prose lives in its literals and its code does not
+    reach a reader. This exists for a false positive that appeared the
+    moment the surface list widened past the page files: ``R = 0.9`` at
+    entity_3d.py is a macrophage's drawing radius, and reading it as a
+    correlation coefficient would have had a geometry constant
+    demanding a recorded basis. Docstrings are excluded for the same
+    reason -- a note to the next developer is not a claim on a page.
+
+    Line numbers are preserved so a failure still points somewhere, and
+    so the attribution window stays a window over what is rendered. A
+    run of implicitly concatenated literals collapses onto its first
+    line, which keeps a claim and its attribution together rather than
+    splitting them.
+    """
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix != ".py":
+        return raw
+    lines = [""] * (len(raw.splitlines()) + 2)
+    tree = ast.parse(raw)
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                             ast.AsyncFunctionDef)):
+            first = node.body[0] if node.body else None
+            if (isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)):
+                docstrings.add(id(first.value))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant)
+                and isinstance(node.value, str)):
+            continue
+        if id(node) in docstrings:
+            continue
+        for i, piece in enumerate(node.value.splitlines() or [""]):
+            ln = (node.lineno or 1) + i
+            if ln < len(lines):
+                lines[ln] = (lines[ln] + " " + piece).strip()
+    return "\n".join(lines[1:])
+
+
 def public_surfaces() -> list[Path]:
     """Every file that renders something a reader sees."""
-    return [DASHBOARD / "app.py", *sorted(PAGES.glob("*.py"))]
+    # Every module that renders something a stranger can read, not
+    # just the page files: capabilities.py and methods.py GENERATE the
+    # public ?page=roadmap and ?page=methods surfaces, and while they
+    # were outside this list the retired k = 1.05 scaling figure
+    # survived on the live roadmap page unseen by any guard.
+    return [*sorted(DASHBOARD.glob("*.py")), *sorted(PAGES.glob("*.py"))]
 
 
 # ── finding a performance number, whatever shape it takes ────────────
@@ -110,6 +161,12 @@ def performance_claims(text: str) -> list[tuple[int, str]]:
 # ── the review list ──────────────────────────────────────────────────
 
 MEASURED_HERE = "measured_here"
+#: Our figure, on a third party's open benchmark. Distinct from
+#: MEASURED_HERE because the thing a reader will mistake it for is
+#: different: not clinical performance, but a leaderboard placement. So
+#: the scoping it has to carry is different too -- see
+#: test_a_benchmark_figure_says_what_it_is_not.
+BENCHMARKED = "benchmarked"
 PUBLISHED_ELSEWHERE = "published_elsewhere"
 DEFINITION = "definition"
 
@@ -125,6 +182,21 @@ REVIEWED_CLAIMS: dict[tuple[str, str], tuple[str, str]] = {
         "HRD detection over the real 429, ground truth read from the MAF's "
         "Hugo_Symbol and Variant_Classification independently of the "
         "pipeline; tests/test_su2c_validation.py",
+    ),
+    # Found the day public_surfaces() widened past the page files:
+    # capabilities.py GENERATES ?page=roadmap, so this figure had been
+    # on a live public surface with no recorded basis. The row itself
+    # was already written to the standard this guard asks for.
+    ("capabilities.py", "auprc of 0.267"): (
+        BENCHMARKED,
+        "median per-patient AUPRC over the TESLA consortium's 608 "
+        "peptide-MHC pairs (Wells 2020), pinned at "
+        "tests/test_tesla_ranking_benchmark.py:32. The comparator is "
+        "0.134, the median of the five teams scored on all six "
+        "patients, which is the only like-for-like set; the pooled "
+        "0.137 across all 101 scored team-patient rows is NOT "
+        "like-for-like, because most teams were scored on fewer than "
+        "six patients",
     ),
     ("39_pipeline_guide.py", "r=0.9998"): (
         MEASURED_HERE, "same SU2C analytical study as app.py"),
@@ -171,6 +243,7 @@ ATTRIBUTION_MARKERS = {
     PUBLISHED_ELSEWHERE: ("as published", "not revalidated", "published",
                           "typically achieve"),
     MEASURED_HERE: ("analytical",),
+    BENCHMARKED: ("not a leaderboard placement",),
     DEFINITION: (),
 }
 
@@ -186,7 +259,7 @@ def test_every_performance_number_on_a_public_surface_has_been_reviewed():
     these pages; its pattern matched none of them."""
     unreviewed = []
     for path in public_surfaces():
-        for n, claim in performance_claims(_text(path)):
+        for n, claim in performance_claims(rendered_text(path)):
             if (path.name, claim) not in REVIEWED_CLAIMS:
                 unreviewed.append(f"{path.name}:{n}: {claim!r}")
 
@@ -200,7 +273,7 @@ def test_no_reviewed_claim_has_quietly_disappeared():
     """An allowlist nobody prunes becomes permission to say anything.
     If a claim is gone from the pages, its entry goes too."""
     live = {(p.name, c) for p in public_surfaces()
-            for _n, c in performance_claims(_text(p))}
+            for _n, c in performance_claims(rendered_text(p))}
     stale = sorted(k for k in REVIEWED_CLAIMS if k not in live)
 
     assert not stale, (
@@ -214,7 +287,7 @@ def test_a_figure_borrowed_from_a_publication_says_so_where_it_appears():
     comment."""
     silent = []
     for path in public_surfaces():
-        lines = _text(path).splitlines()
+        lines = rendered_text(path).splitlines()
         for n, claim in performance_claims("\n".join(lines)):
             entry = REVIEWED_CLAIMS.get((path.name, claim))
             if entry is None or entry[0] != PUBLISHED_ELSEWHERE:
@@ -235,7 +308,7 @@ def test_our_own_figures_are_scoped_as_analytical():
     say which, because 1.00/1.00 reads as clinical performance."""
     unscoped = []
     for path in public_surfaces():
-        lines = _text(path).splitlines()
+        lines = rendered_text(path).splitlines()
         for n, claim in performance_claims("\n".join(lines)):
             entry = REVIEWED_CLAIMS.get((path.name, claim))
             if entry is None or entry[0] != MEASURED_HERE:
@@ -246,6 +319,49 @@ def test_our_own_figures_are_scoped_as_analytical():
     assert not unscoped, (
         "our own figure with no 'analytical' scoping within "
         f"{WINDOW} lines:\n  " + "\n  ".join(unscoped))
+
+
+def test_a_benchmark_figure_says_what_it_is_not():
+    """A good benchmark number invites exactly one misreading.
+
+    0.267 against a field median of 0.134 reads as sixth place out of
+    25 unless the page says otherwise -- and it is not a placement at
+    all: the teams called their own variants from WES and RNA-seq while
+    the consortium handed us the peptide list, so the comparison covers
+    the ranking step and nothing upstream of it. A basis of BENCHMARKED
+    with no such sentence beside the figure is the overclaim this basis
+    exists to prevent, so it is checked rather than recorded.
+    """
+    unqualified = []
+    for path in public_surfaces():
+        lines = rendered_text(path).splitlines()
+        for n, claim in performance_claims("\n".join(lines)):
+            entry = REVIEWED_CLAIMS.get((path.name, claim))
+            if entry is None or entry[0] != BENCHMARKED:
+                continue
+            if not any(m in _window(lines, n)
+                       for m in ATTRIBUTION_MARKERS[BENCHMARKED]):
+                unqualified.append(f"{path.name}:{n}: {claim!r}")
+
+    assert not unqualified, (
+        "a benchmark figure presented without saying it is not a "
+        f"leaderboard placement, within {WINDOW} lines:\n  "
+        + "\n  ".join(unqualified))
+
+
+def test_every_basis_in_use_is_one_a_test_checks():
+    """A basis nobody checks is a comment, which is what this file
+    replaced. DEFINITION is deliberately unchecked -- it marks a figure
+    that is true by construction, like a voxel count -- so it is named
+    here rather than left to look like an oversight."""
+    checked = {PUBLISHED_ELSEWHERE, MEASURED_HERE, BENCHMARKED}
+    unchecked = {DEFINITION}
+    in_use = {basis for basis, _why in REVIEWED_CLAIMS.values()}
+
+    assert in_use <= checked | unchecked, (
+        f"basis values with no test behind them: {sorted(in_use - checked - unchecked)}")
+    assert set(ATTRIBUTION_MARKERS) == checked | unchecked, (
+        "ATTRIBUTION_MARKERS and the declared basis values have drifted apart")
 
 
 # ── teeth ────────────────────────────────────────────────────────────

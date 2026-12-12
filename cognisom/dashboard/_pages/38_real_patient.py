@@ -1000,7 +1000,7 @@ with tab_guide:
     |-------|-------|------|--------|------|
     | **1. Personal Baseline** | Blood/saliva FASTQ | Parabricks + OptiType | HLA alleles (immune "locks") | ~30 min |
     | **2. Malignant Shift** | Tumor biopsy FASTQ | Parabricks Mutect2 | Somatic variants (cancer "keys") | ~70 min |
-    | **3. Binding Logic** | HLA + mutations | MHCflurry (14,847 alleles) | Peptide-MHC binding (lock-key fit) | ~2 min |
+    | **3. Binding Logic** | HLA + mutations | MHCflurry (14,848 alleles) | Peptide-MHC binding (lock-key fit) | ~2 min |
     | **4. Evidence Match** | Variants + binding | OncoKB + ClinicalTrials.gov | Actionable drugs + recruiting trials | ~30 sec |
 
     ### Cost Comparison

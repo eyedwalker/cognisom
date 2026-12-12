@@ -1,5 +1,5 @@
 """Cancer cells can carry different intrinsic AR drive -- the structure
-limitation 2 asks for, with the spread OFF by default.
+limitation 2 asks for, ON by default at the sourced sigma.
 
 Limitation 2 on ``?page=methods`` says every cell in a treatment arm
 carries the same AR signalling to about one part in ten thousand, so
@@ -11,11 +11,16 @@ sourced on 2026-11-24 from 24 hormone-therapy-naive prostate cancers
 This file covers the mechanism. Three things it has to get right, and
 each one was a decision rather than a default:
 
-1. OFF IS BIT-IDENTICAL. ``ar_drive_sigma`` defaults to 0, every cell
-   sits at exactly 1.0, and a run matches one from before any of this
-   existed. Without that, every pinned count in the suite moves for
-   reasons unrelated to AR and the change cannot be separated from its
-   own calibration.
+1. ON IS COUNT-IDENTICAL. ``ar_drive_sigma`` defaults to
+   ``AR_DRIVE_SIGMA_SOURCED`` (0.34), so the spread is LIVE in every
+   run, and a default run still produces the same counts as an
+   explicit sigma of 0. That holds only because both AR couplings read
+   ``suppression_fraction``, which divides intrinsic drive out, rather
+   than absolute signalling. The default WAS 0, back when division
+   keyed on absolute signalling and the spread moved pinned counts
+   everywhere; what inverted is which side is the default, not the
+   assertion (``test_the_default_is_the_sourced_sigma``). An explicit
+   sigma of 0 stays an exact identity, as the escape hatch.
 
 2. DETERMINISTIC, NOT DRAWN. ``ar_dependent`` is assigned by
    ``cell_id % 3`` so that no random draw shifts the pinned runs; drive

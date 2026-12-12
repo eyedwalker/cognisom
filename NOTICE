@@ -3,6 +3,8 @@ Copyright 2026 eyentelligence inc.
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+Research use only. Any clinical use would need clinical validation and FDA review as Software as a Medical Device. That work has not begun.
+
 The Bio-USD convention and package (cognisom/biousd/standard, mirrored at
 https://github.com/eyedwalker/biousd) are under the same licence. OpenUSD
 itself is distributed under the Tomorrow Open Source Technology License,

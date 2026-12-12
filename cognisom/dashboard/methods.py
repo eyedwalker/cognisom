@@ -167,8 +167,12 @@ MODULES: Tuple[ModuleRow, ...] = (
         "At the default 22 um vessel pitch no cell is hypoxic and none "
         "sits more than ~16 um from a capillary, which is better "
         "perfused than any real tumour. The pitch is a run parameter "
-        "and a sparser lattice does produce hypoxia; no shipped preset "
-        "asks for one. See the limitations below."),
+        "and a sparser lattice does produce hypoxia. One shipped preset "
+        "asks for one: Hypoxia runs a 35.9 um pitch, which puts its "
+        "worst cell 23.5 um from a vessel on the section layout, 26.9 um "
+        "on the slab and 43-45 um on the legacy ring, where 46% of "
+        "cells are past the 25 um normoxic limit. See the limitations "
+        "below."),
     ModuleRow(
         "spatial", "Diffusing signals",
         "The concentration fields, and which cells can sense them.",

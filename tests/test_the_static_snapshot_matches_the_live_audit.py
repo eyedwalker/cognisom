@@ -99,7 +99,15 @@ def test_the_two_standing_caveats_are_in_the_static_copy(built):
     text = _html.unescape(built["audit.html"])
     assert "does not call the cell-level engine" in text
     assert "Built is not validated" in text
-    for fragment in ("second, separate model", "2.1 seconds per simulated"):
+    # Pinned on the CLAIM each note makes, not on a number inside it.
+    # This line used to pin "2.1 seconds per simulated", and when that
+    # measurement was retired -- it had been taken on a configuration
+    # where half the cells sat outside the diffusion grid -- the test
+    # failed for correcting the page it was guarding. A note's figures
+    # are expected to move; what must not vanish from the mirror is the
+    # note.
+    for fragment in ("second, separate model",
+                     "Where the scale problem actually is"):
         assert fragment in text, fragment
     # the notes are rendered, not pasted with their markup showing
     assert "**" not in text.replace("**bold**", "")

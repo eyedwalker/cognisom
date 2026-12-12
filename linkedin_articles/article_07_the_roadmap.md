@@ -16,7 +16,7 @@ cognisom is in early research phase:
 - 🎯 Mechanistic immune system framework
 - 🎯 Real-time 3D visualization planned
 - 🎯 Initial prototypes and design documents
-- 🎯 Committed to open source (MIT license)
+- 🎯 Committed to open source (Apache License 2.0)
 
 **We're at the beginning.** We have the vision, the architecture, and the biological foundation. Now we need partners, funding, and GPU resources to build it.
 

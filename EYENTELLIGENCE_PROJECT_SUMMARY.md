@@ -390,7 +390,7 @@ engine.run(duration=24.0)
 ✅ **Production-Ready**: Fully functional platform with GUI, API, and cloud deployment  
 ✅ **Scientifically Rigorous**: Real molecular mechanisms, validated parameters  
 ✅ **Uniquely Comprehensive**: 9 integrated modules from molecules to tissues  
-✅ **Open Source**: MIT license, community-driven development  
+✅ **Open Source**: Apache License 2.0, community-driven development  
 ✅ **GPU-Ready**: Architecture designed for massive parallelization  
 ✅ **Clinically Relevant**: Focus on cancer, immunotherapy, precision medicine  
 ✅ **Educationally Valuable**: Teaching tool for systems biology  

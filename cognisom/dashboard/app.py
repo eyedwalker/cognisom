@@ -1020,14 +1020,14 @@ if user is None:
     with m1:
         st.markdown("""
         <div class="metric-card">
-            <div class="metric-value">700+</div>
-            <div class="metric-label">Actionable Genes (OncoKB)</div>
+            <div class="metric-value">16</div>
+            <div class="metric-label">Actionable Genes (OncoKB offline; more with a token)</div>
         </div>
         """, unsafe_allow_html=True)
     with m2:
         st.markdown("""
         <div class="metric-card">
-            <div class="metric-value">14,847</div>
+            <div class="metric-value">14,848</div>
             <div class="metric-label">HLA Alleles (MHCflurry)</div>
         </div>
         """, unsafe_allow_html=True)
@@ -1074,7 +1074,7 @@ if user is None:
         st.markdown("""
 Cognisom is an **AI precision-oncology intelligence and evidence platform** that
 combines matched patient germline DNA + tumor DNA, real-time clinical evidence,
-and multi-agent AI to help clinicians rank therapies and match clinical trials.
+and multi-agent AI to rank therapies and match clinical trials for research use.
 
 **From raw DNA to treatment recommendation:**
 Upload matched tumor-normal sequencing (FASTQ) and Cognisom runs the full
@@ -1082,10 +1082,11 @@ Upload matched tumor-normal sequencing (FASTQ) and Cognisom runs the full
 neoantigen prediction — then feeds results through a **3-agent Molecular AI
 Decision (MAD) Board** that produces an explainable, evidence-traced recommendation.
 
-The MAD Board uses **OncoKB** (700+ actionable genes), **MHCflurry** (14,847 HLA alleles),
+The MAD Board uses **OncoKB** (its annotated gene set with a token; 16 genes offline), **MHCflurry** (14,848 HLA alleles),
 **ClinicalTrials.gov** (live trial matching), and published trial evidence to generate
-recommendations that a clinician can independently review — designed for the
-**FDA's 2026 AI Credibility Framework** as a Non-Device CDS.
+recommendations with an evidence chain a reader can follow back to its source.
+
+**Research use only. Any clinical use would need clinical validation and FDA review as Software as a Medical Device. That work has not begun.**
 
 Analytically validated against 429 real mCRPC patients from the SU2C/PCF 2019 cohort
 (agreement with the cohort's own reported biomarkers, not outcome prediction).
@@ -1214,12 +1215,13 @@ Analytically validated against 429 real mCRPC patients from the SU2C/PCF 2019 co
                 9 physics modules: cellular dynamics, immune surveillance,
                 vascular O2, lymphatic metastasis, epigenetics, circadian rhythms,
                 morphogen gradients, molecular interactions, receptor signaling.
-                GPU-accelerated with NVIDIA Warp. Multi-GPU tissue-scale (100K-5M cells).
+                CPU engine. Warp initialises but computes nothing in a default step; the
+                multi-GPU path has never run on a CUDA device.
             </div>
             <br>
             <span class="cap-tag">9 Modules</span>
             <span class="cap-tag">GPU Warp</span>
-            <span class="cap-tag">Multi-GPU</span>
+            <span class="cap-tag">CPU engine</span>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1247,7 +1249,8 @@ Analytically validated against 429 real mCRPC patients from the SU2C/PCF 2019 co
             <span class="cap-icon">&#127912;</span>
             <div class="cap-title">RTX 3D Visualization</div>
             <div class="cap-text">
-                Real-time RTX rendering via NVIDIA Isaac Sim and OpenUSD.
+                RTX rendering via NVIDIA Isaac Sim and OpenUSD. Last measured at 37-50 fps
+                on an A10G in October 2026; that box has since been terminated.
                 Bio-USD schema (16 prim types, 99-entity catalog).
                 3Dmol.js protein viewer, Three.js tissue visualization,
                 MJPEG streaming, and leukocyte diapedesis simulation.
@@ -1280,8 +1283,8 @@ immune system's complexity with each patient's unique tumor biology.
 
 **What Cognisom delivers today:**
 - **GPU variant calling** — Parabricks on HealthOmics, real 30x WGS
-- **OncoKB evidence** — 700+ actionable genes with FDA-level annotations
-- **MHCflurry binding** — Neural network, 14,847 HLA alleles (published benchmarks; not revalidated here)
+- **OncoKB evidence** — OncoKB's annotated gene set when `ONCOKB_API_TOKEN` is configured. Nothing in this repository sets one, so the deployed build falls back to an offline table covering 16 genes that branches on the gene symbol alone and ignores the protein change
+- **MHCflurry binding** — Neural network, 14,848 HLA alleles (published benchmarks; not revalidated here)
 - **MAD Agent Board** — 3 specialist agents, evidence-traced consensus
 - **Clinical trials** — Live ClinicalTrials.gov matching
 - **429-patient analytical validation** — SU2C mCRPC cohort, TMB and biomarker concordance
@@ -1295,15 +1298,14 @@ The full evidence-traced pipeline:
 
 1. Upload matched tumor + normal FASTQ to S3
 2. Parabricks GPU alignment + variant calling (~90 min)
-3. OncoKB variant actionability (700+ genes, evidence levels 1-4)
+3. OncoKB variant actionability (16 genes offline, more with a token)
 4. OptiType HLA typing from germline reads
-5. MHCflurry neoantigen binding prediction (14,847 alleles)
+5. MHCflurry neoantigen binding prediction (14,848 alleles)
 6. MAD Board: 3 agents deliberate → consensus recommendation
 7. ClinicalTrials.gov: matching recruiting trials
 8. Traceable evidence chain for clinician independent review
 
-Designed for the **FDA 2026 AI Credibility Framework**
-as a **Non-Device Clinical Decision Support** tool.
+**Research use only. Any clinical use would need clinical validation and FDA review as Software as a Medical Device. That work has not begun.**
         """)
 
     st.markdown("<br>", unsafe_allow_html=True)
@@ -1321,11 +1323,11 @@ as a **Non-Device Clinical Decision Support** tool.
         ("Immune Landscape", "Cell2Sentence, T-cell exhaustion, macrophage polarization, spatial TME", "Done"),
         ("Treatment Simulation", "9 therapy regimens including neoantigen mRNA vaccine + combinations", "Done"),
         ("GPU Parabricks Pipeline", "HealthOmics DeepVariant on real 30x WGS, 4-GPU variant calling", "Done"),
-        ("Clinical Intelligence", "OncoKB (700+ genes), MHCflurry (14,847 alleles), ClinicalTrials.gov", "Done"),
-        ("MAD Agent Board", "3-agent consensus (Genomics, Immune, Clinical) with FDA CDS compliance", "Done"),
+        ("Clinical Intelligence", "OncoKB (16 genes offline), MHCflurry (14,848 alleles), ClinicalTrials.gov", "Done"),
+        ("MAD Agent Board", "3-agent consensus (Genomics, Immune, Clinical); research use only", "Done"),
         ("429-Patient Analytical Validation", "SU2C mCRPC cohort: TMB r=0.9998 vs reported TMB_NONSYNONYMOUS, HRD detection 100% sens/spec", "Done"),
         ("Matched Tumor-Normal", "Full FASTQ-to-recommendation on real patient data (SEQC2 benchmark)", "In Progress"),
-        ("FDA Credibility Dossier", "7-step framework: COU, model cards, provenance, audit trail", "In Progress"),
+        ("Credibility dossier", "Context of use, model cards, provenance, audit trail \u2014 our own framing, not an FDA process", "In Progress"),
     ]
 
     phase_col1, phase_col2 = st.columns(2)
@@ -1447,9 +1449,9 @@ Tumor FASTQ <span class="arch-dim">──┐</span>
 Normal FASTQ <span class="arch-dim">─┘</span>  (4 GPUs, 48 CPUs, 179 GB)                    <span class="arch-dim">│</span>
                                                                   <span class="arch-dim">v</span>
 <span class="arch-dim">CLINICAL INTELLIGENCE LAYER</span>
-  VCF <span class="arch-dim">──></span> Variant Annotator <span class="arch-dim">──></span> <span class="arch-highlight">OncoKB (700+ genes)</span> <span class="arch-dim">────────────────┐</span>
+  VCF <span class="arch-dim">──></span> Variant Annotator <span class="arch-dim">──></span> <span class="arch-highlight">OncoKB (16 offline)</span> <span class="arch-dim">────────────────┐</span>
   Normal BAM <span class="arch-dim">──></span> OptiType <span class="arch-dim">──></span> <span class="arch-highlight">HLA Typing (6 alleles)</span> <span class="arch-dim">────────────┤</span>
-  Mutations <span class="arch-dim">──></span> <span class="arch-highlight">MHCflurry (14,847 alleles)</span> <span class="arch-dim">──></span> Neoantigen Binding <span class="arch-dim">─┤</span>
+  Mutations <span class="arch-dim">──></span> <span class="arch-highlight">MHCflurry (14,848 alleles)</span> <span class="arch-dim">──></span> Neoantigen Binding <span class="arch-dim">─┤</span>
   Biomarkers <span class="arch-dim">──></span> <span class="arch-highlight">ClinicalTrials.gov API</span> <span class="arch-dim">──></span> Trial Matching <span class="arch-dim">──────┘</span>
                                                                   <span class="arch-dim">│</span>
 <span class="arch-dim">MAD BOARD (Multi-Agent Decision)</span>                                  <span class="arch-dim">v</span>
@@ -1461,7 +1463,7 @@ Normal FASTQ <span class="arch-dim">─┘</span>  (4 GPUs, 48 CPUs, 179 GB)    
   Genomic Profile + Immune Landscape <span class="arch-dim">──></span> Treatment Simulator (9 regimens)
     <span class="arch-dim">──></span> RECIST Response + Survival + irAE Risk + Neoantigen Vaccine Design
 
-<span class="arch-dim">FDA COMPLIANCE (Non-Device CDS, 2026 Credibility Framework)</span>
+<span class="arch-dim">PROVENANCE AND AUDIT (research use only; no regulatory submission has been made)</span>
   Context of Use <span class="arch-dim">│</span> Model Cards <span class="arch-dim">│</span> Data Provenance <span class="arch-dim">│</span> Audit Trail
   429-patient SU2C analytical validation <span class="arch-dim">│</span> TMB r=0.9998 <span class="arch-dim">│</span> HRD detection 100% sens/spec
     </div>

@@ -34,7 +34,7 @@ safe_set_page_config(page_title="Cognisom | Bio-USD",
 
 REPO = "https://github.com/eyedwalker/biousd"
 CONCEPT_DOI = "10.5281/zenodo.23603569"
-VERSION_DOI = "10.5281/zenodo.23700359"
+VERSION_DOI = "10.5281/zenodo.25018466"  # 0.5.0; see CITATION.cff
 INSTALL = f'pip install "git+{REPO}@v{biousd.VERSION}"'
 
 _EXAMPLES = Path(biousd.__file__).resolve().parent / "examples"
