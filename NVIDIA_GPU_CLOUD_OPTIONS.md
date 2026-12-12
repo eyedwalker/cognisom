@@ -52,7 +52,7 @@ Free startup accelerator program with cloud credits and GPU access.
 
 ### What to Emphasize in Application
 - **GPU-first architecture** - Built for GPU from day one
-- **Open source** - MIT license, community-driven
+- **Open source** - Apache License 2.0, community-driven
 - **Cancer research impact** - 600k deaths/year, $60B healthcare costs
 - **Technical innovation** - 9 biological modules, real DNA sequences
 - **Scalability needs** - 100 → 10,000 → 100,000 → 1M cells
@@ -286,7 +286,7 @@ Competitive grant program for academic researchers with cloud/hardware/software 
 
 ### Slide 5: Competitive Advantage
 - Only platform with all features
-- Open source (MIT license)
+- Open source (Apache License 2.0)
 - Comparison table vs PhysiCell, VCell, CompuCell3D
 
 ### Slide 6: GPU Roadmap

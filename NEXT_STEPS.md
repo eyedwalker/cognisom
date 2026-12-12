@@ -26,7 +26,7 @@
 
 **Application Summary** (copy/paste):
 ```
-Project: GPU-Accelerated Cellular Simulation for Cancer Research
+Project: Mechanistic Cellular Simulation for Cancer Research
 
 We are developing cognisom, a mechanistic simulation platform that models 
 how cancer cells evade immune detection. We need H100/A100 instances to 

@@ -391,7 +391,7 @@ with st.expander("Step 8: HLA Typing (The Immune Locks)"):
         wrong vaccine targets.**
 
         #### MHCflurry Coverage
-        **14,847 HLA alleles**
+        **14,848 HLA alleles**
         supported for binding
         prediction.
         """)
@@ -416,7 +416,7 @@ with st.expander("Step 9: Neoantigen Prediction (The Cancer Keys)"):
         **MHCflurry 2.0 (integrated):**
         - Neural network trained on >400,000 experimental binding measurements
         - Predicts: IC50 (nM), percentile rank, and presentation score
-        - **14,847 alleles supported** — MHCflurry's published allele set
+        - **14,848 alleles supported** — MHCflurry's published allele set
         - AUC >0.95 for most alleles — *as published (O'Donnell 2020,
           PMID 32711842); not revalidated in this repository*
 
@@ -491,10 +491,12 @@ with st.expander("Step 10: OncoKB Variant Actionability"):
 
     **Example:** BRCA2 frameshift → Level 1 → Olaparib (PROfound trial)
 
-    **700+ genes, 5,000+ variants** annotated with evidence levels.
+    OncoKB itself annotates **700+ genes, 5,000+ variants** with evidence levels.
 
-    **Cognisom integration:** OncoKB fallback knowledge base (14 prostate
-    cancer genes) + live API when token is configured.
+    **Cognisom integration:** OncoKB fallback knowledge base covering 16
+    genes -- BRCA1/2, ATM, CDK12, AR, TP53, PTEN, PIK3CA, PALB2, CHEK2,
+    SPOP, RB1 and the four MMR genes -- branching on gene symbol alone and
+    ignoring the protein change, plus the live API when a token is set.
     """)
 
 with st.expander("Step 11: MAD Board (Multi-Agent Deliberation)"):
@@ -536,7 +538,7 @@ with st.expander("Step 11: MAD Board (Multi-Agent Deliberation)"):
         | Split | No agreement |
 
         #### Evidence Sources
-        - OncoKB (700+ genes)
+        - OncoKB (700+ genes with a token; 16 offline)
         - FDA Biomarker Table
         - KEYNOTE trials
         - PROfound (PARP)

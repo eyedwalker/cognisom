@@ -34,7 +34,7 @@ shipped 22 um pitch displaces by at most 4 um -- inside the box's own
 block at a 600 um pitch put both of its capillaries OUTSIDE the box
 (x = -24.6 and 629.2) and the run came back 100% anoxic with a median of
 0.00 mmHg. Zeroing jitter and tilt puts them at x = 8.5 and 611.5,
-indices 0 and 61 of a 62-wide grid: inside, and 302 um apart.
+indices 0 and 61 of a 62-wide grid: inside, and 603 um apart (611.5 - 8.5).
 
 What is pinned here is the PROPERTY -- the fields cover the cells, a
 vessel that feeds nothing is refused, the shipped presets do not trip

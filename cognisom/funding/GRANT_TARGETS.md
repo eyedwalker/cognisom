@@ -26,7 +26,7 @@
 
 **Application Summary** (copy/paste):
 ```
-Project: GPU-Accelerated Cellular Simulation for Cancer Research
+Project: Mechanistic Cellular Simulation for Cancer Research
 
 We are developing cognisom, a mechanistic simulation platform that models 
 how cancer cells evade immune detection. We need H100/A100 instances to 
@@ -93,7 +93,7 @@ Compute needs: 500-1000 GPU-hours/month for parameter sweeps and validation.
 
 **Pre-Application Email Template**:
 ```
-Subject: CSSI Elements Inquiry - GPU-Accelerated Cellular Simulation
+Subject: CSSI Elements Inquiry - Mechanistic Cellular Simulation
 
 Dear Program Officer,
 
@@ -350,7 +350,7 @@ David Walker
 - ✓ Immune surveillance → escape dynamics reproduced
 
 ### Community Impact
-- ✓ Open-source release (GitHub, MIT license)
+- ✓ Open-source release (GitHub, Apache License 2.0)
 - ✓ Documentation and tutorials
 - ✓ User community (5-10 early adopters)
 - ✓ Published validation study (preprint or peer-reviewed)

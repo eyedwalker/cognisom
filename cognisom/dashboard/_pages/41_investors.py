@@ -553,8 +553,8 @@ with v2:
 with v3:
     st.markdown("""
     <div class="inv-card" style="text-align: center;">
-        <div class="inv-stat-val">700+</div>
-        <div class="inv-stat-label">Actionable Genes (OncoKB)</div>
+        <div class="inv-stat-val">16</div>
+        <div class="inv-stat-label">Actionable Genes (OncoKB offline; more with a token)</div>
         <div class="inv-card-text" style="margin-top: 0.5rem;">
             Memorial Sloan Kettering evidence levels integrated.
         </div>
@@ -564,7 +564,7 @@ with v3:
 with v4:
     st.markdown("""
     <div class="inv-card" style="text-align: center;">
-        <div class="inv-stat-val">14,847</div>
+        <div class="inv-stat-val">14,848</div>
         <div class="inv-stat-label">HLA Alleles (MHCflurry)</div>
         <div class="inv-card-text" style="margin-top: 0.5rem;">
             Neural network model. Published benchmarks
@@ -654,7 +654,7 @@ with tech2:
     <div class="inv-card">
         <div class="inv-card-title">Clinical Evidence</div>
         <div class="inv-card-text">
-            OncoKB (700+ genes, FDA evidence levels), MHCflurry (14,847 HLA alleles,
+            OncoKB (16 genes offline, its full set with a token), MHCflurry (14,848 HLA alleles,
             neural network binding), ClinicalTrials.gov API for real-time
             recruiting trial matching.
         </div>

@@ -1,4 +1,11 @@
-# cognisom — GPU-Accelerated Cellular Simulation Platform
+# cognisom — Mechanistic Cellular Simulation Platform
+
+> **Research use only. Any clinical use would need clinical validation and FDA review as Software as a Medical Device. That work has not begun.**
+
+> The simulation engine is CPU-only. NVIDIA Warp initialises on every
+> run and reports a CPU device on the hardware this project has; it
+> computes nothing in a default engine step. GPU paths exist in
+> `cognisom/gpu/` and have never been exercised on a CUDA device.
 
 ## Vision
 Understanding communication at the cellular scale to advance cancer research and treatment.
@@ -190,8 +197,13 @@ Resolution:        10-50 μm voxels
 
 ## Milestones
 
+Legend, because a single checkmark across twenty rows carries no
+information: ✅ landed and under test in this repository · 🟡 implemented
+but never exercised · ⬜ not implemented here. The 🟡 and ⬜ rows below
+were marked ✅ until 2026-12-12; each is explained under the table.
+
 ### Month 3
-✅ Single-cell GPU SSA engine
+🟡 Single-cell GPU SSA engine
 ✅ Basic transcription/translation/degradation
 ✅ Minimal metabolism (toy FBA)
 ✅ Checkpoint/restore to Zarr
@@ -211,14 +223,28 @@ Resolution:        10-50 μm voxels
 ### Month 12
 ✅ Prostate cancer clonal evolution
 ✅ ADT + checkpoint blockade simulation
-✅ Multi-GPU domain decomposition
-✅ Million-cell synthetic runs
+🟡 Multi-GPU domain decomposition
+⬜ Million-cell synthetic runs
 
 ### Month 18
-✅ PDAC immune-excluded model
-✅ ML surrogates (3-10× speedup)
-✅ Published validation study
+🟡 PDAC immune-excluded model
+⬜ ML surrogates (3-10× speedup)
+⬜ Published validation study
 ✅ Open-source MVP release
+
+**Why those six are not ✅.** *Single-cell GPU SSA engine* — Warp kernels
+exist and register on import, but no module reaches one in a default step
+and `cell_mechanics` is disabled by default; on this hardware Warp reports
+a CPU device. *Multi-GPU domain decomposition* — the code is in
+`cognisom/gpu/` and is imported by `cognisom/core/tissue_engine.py`, but no
+environment this project has holds a CUDA device, so it has never run.
+*Million-cell synthetic runs* — the largest run measured is 200,000 cells,
+and that on a configuration whose vessel lattice had not grown with the
+tissue. *PDAC immune-excluded model* — a TME classifier and an ECM barrier
+exist; a calibrated PDAC model does not. *ML surrogates* — there is no
+surrogate implementation anywhere under `cognisom/`. *Published validation
+study* — nothing is published; the pre-registered depositions on Zenodo are
+pre-registrations and results records, not a study.
 
 ## Competitive Advantage
 
@@ -231,7 +257,9 @@ Resolution:        10-50 μm voxels
 | PhysiCell/BioDynaMo | Simplified intracellular | GPU-batched SSA + dFBA |
 
 ### Unique Differentiators
-1. **GPU-first architecture** — 10-100× faster than CPU ABMs
+1. **Mechanistic fidelity at cell resolution** — individual cells with
+   their own receptor state, oxygen and division clock, not a
+   compartment model
 2. **Mechanistic fidelity** — Real biochemical networks, not phenomenology
 3. **Immune integration** — Self/non-self recognition from first principles
 4. **Therapy prediction** — PK/PD + resistance emergence
@@ -312,8 +340,10 @@ Cognisom achieves feature parity with [VCell](https://vcell.org) with 5 GPU-acce
 > The speedup column is a design target, not a result. No GPU benchmark
 > exists in this repository, and the simulation engine that the dashboard
 > and the published demos run is CPU-only. What has been measured is the
-> CPU engine's scaling, which is near-linear at about 2.1 s per simulated
-> hour at 2,000 cells. Treat the column as what these solvers were written
+> CPU engine's scaling. The near-linear figure once quoted here has been
+> retired: it was measured on a configuration where half the cells had
+> fallen outside the diffusion grid, so they cost nothing because they
+> were not being simulated. Treat the column as what these solvers were written
 > for, and do not quote it as an achieved figure.
 
 ### ODE Solver — Batched Deterministic Integration
@@ -447,7 +477,7 @@ pytest tests/
 If you use cognisom in your research, please cite:
 ```
 @software{cognisom2025,
-  title = {cognisom: GPU-Accelerated Cellular Simulation Platform},
+  title = {cognisom: Mechanistic Cellular Simulation Platform},
   author = {eyentelligence},
   year = {2025},
   url = {https://github.com/eyentelligence/cognisom}

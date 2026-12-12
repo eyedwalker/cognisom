@@ -216,7 +216,7 @@ This will demonstrate tissue-scale organization, not just isolated cells.
 
 ## Open Source from Day One
 
-Here's the most important part: **cognisom will be completely open source** (MIT license).
+Here's the most important part: **cognisom will be completely open source** (Apache License 2.0).
 
 Why? Because cancer research is too important to be locked behind proprietary walls. We need:
 - **Reproducibility:** Anyone can verify our results

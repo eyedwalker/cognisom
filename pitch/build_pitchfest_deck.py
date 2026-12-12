@@ -103,7 +103,7 @@ S.append('''<section class="slide cover">
  <div>
   <div class="brand">Cognisom <span>by Eyentelligence, Inc.</span></div>
   <h1>A patient's own sequencing drives a <em>mechanistic simulation</em> of their tumour and immune system, predicting which of their mutations their own immune system can see.</h1>
-  <p class="lede">Variants in, mechanism out: somatic calling on NVIDIA Parabricks, HLA typing, neural peptide&ndash;MHC binding, AlphaFold2-Multimer structure through NVIDIA BioNeMo, then a ten-module agent-based tumour&ndash;immune simulation that renders in NVIDIA Omniverse. Every parameter is traceable to a published measurement or flagged as an estimate.</p>
+  <p class="lede">Variants in, mechanism out: somatic calling on NVIDIA Parabricks, HLA typing, neural peptide&ndash;MHC binding, a crystal structure for the typed allele, then a ten-module agent-based tumour&ndash;immune simulation that renders in NVIDIA Omniverse. Every parameter is traceable to a published measurement or flagged as an estimate.</p>
   <div class="chips">
    <span class="chip">cognisom.com</span>
    <span class="chip">Eyentelligence, Inc. &middot; Delaware C-corporation, incorporated June 2026 &middot; Flower Mound, TX</span>
@@ -147,7 +147,7 @@ S.append(slide("3 · Solution: one patient, end to end",
  <i style="color:#d9731f">&#9654;</i>
  <div style="border-color:#d9731f"><b>What is presentable</b><span>HLA typing, then neural peptide&ndash;MHC binding (MHCflurry) against <strong>that patient's own alleles</strong> &mdash; not a reference panel</span></div>
  <i style="color:#d9731f">&#9654;</i>
- <div style="border-color:#2e86ab"><b>Structure</b><span><strong>NVIDIA BioNeMo</strong> hosted NIMs: AlphaFold2-Multimer predicts the peptide&ndash;MHC complex, so an epitope becomes a modelled structure rather than a score</span></div>
+ <div style="border-color:#2e86ab"><b>Structure</b><span><strong>NVIDIA BioNeMo</strong> hosted NIMs are integrated and the AlphaFold2-Multimer client is wired in as a fallback. What the path returns today is a crystal structure from the RCSB PDB for the typed allele, carrying the crystal's own ligand rather than this patient's peptide &mdash; and the record says so</span></div>
  <i style="color:#2e86ab">&#9654;</i>
  <div style="border-color:#76b900"><b>Mechanism</b><span>A ten-module agent-based simulation: cancer, normal, T, NK and macrophage cells under literature-sourced rules. Exports to OpenUSD and renders in <strong>Omniverse</strong></span></div>
 </div>
@@ -165,8 +165,8 @@ S.append(slide("4 · Proof on real patient data",
  <div class="nums">
   <div><b>1,495 &rarr; 2</b><span>SEQC2 HCC1395 breast cancer: 1,495 variants, 29 coding, <strong>2 surviving somatic filtering</strong> &mdash; ARID1A and NOTCH1</span></div>
   <div><b>3</b><span>predicted strong binders on this patient's typed HLA alleles, via neural pMHC prediction</span></div>
-  <div><b>3,841</b><span>automated tests passing, 9 skipped, across the engine, library and genomics paths</span></div>
-  <div><b>k = 1.05</b><span>whole-engine cost is near-linear in cell count; about 2.1 s per simulated hour at 2,000 cells</span></div>
+  <div><b>5,200+</b><span>automated tests passing across the engine, library and genomics paths; a floor rather than a count, because it only moves upwards</span></div>
+  <div><b>84%</b><span>of step time at 10,000 cells is six sparse factorisations in the diffusion solves; an iterative solve on the same operator measured 38&ndash;46x faster at the shipped grid size</span></div>
  </div>
  <div class="side">
   {card("Why the filtering matters", "<p>Two well-known breast-cancer genes, ESR1 and ERBB2, appear in the raw calls and <b>do not survive</b> somatic filtering on this sample. A pipeline that reported them would look more impressive and be wrong. Reporting two genes instead of four is the result.</p>", "#d9731f")}
@@ -201,11 +201,11 @@ S.append(slide("5 · The one external test we have run, in two cohorts",
 S.append(slide("6 · The NVIDIA stack, and what we contribute back",
   "Five NVIDIA technologies are in the pipeline today, spanning sequence to structure to simulation to render &mdash; and the schema we built to carry biology in OpenUSD is already public.",
   f'''<div class="cols three">
-{card("BioNeMo models", "<p>Eleven hosted NIM clients. <b>AlphaFold2-Multimer</b> predicts peptide&ndash;MHC complexes inside the neoantigen path itself; ESM-2, OpenFold3, Boltz-2, DiffDock, MolMIM, GenMol, RFdiffusion, ProteinMPNN, Evo2 and MSA-Search are integrated alongside it.</p>", "#76b900")}
+{card("BioNeMo models", "<p>Eleven hosted NIM clients. <b>AlphaFold2-Multimer</b> is wired into the structure path as a fallback but has not yet produced a structure in it, because the one allele it can model already has a crystal template; ESM-2, OpenFold3, Boltz-2, DiffDock, MolMIM, GenMol, RFdiffusion, ProteinMPNN, Evo2 and MSA-Search are integrated alongside it.</p>", "#76b900")}
 {card("Parabricks", "<p>Matched tumour&ndash;normal somatic variant calling on an L40S &mdash; the front of the pipeline, and what makes the two-gene result on HCC1395 defensible rather than a germline artefact.</p>", "#76b900")}
-{card("Omniverse &amp; OpenUSD", "<p>A run exports to USD and streams in Isaac Sim 6.0 at 37&ndash;50 fps, so a simulation is something a scientist watches and interrogates rather than a table they read.</p>", "#76b900")}
+{card("Omniverse &amp; OpenUSD", "<p>A run exports to USD and streamed in Isaac Sim 6.0 at 37&ndash;50 fps when it was last measured, on an A10G in October 2026; that box has since been terminated, so the figure is a past measurement rather than a live capability. A simulation is something a scientist watches and interrogates rather than a table they read.</p>", "#76b900")}
 {card("Data Center GPUs", "<p>L40S for the genomics and rendering stages.</p>", "#2e86ab")}
-{card("NVIDIA Warp", "<p>Warp kernels back the physics paths and initialise on every run. The agent-based engine itself is CPU and measured near-linear; we do not claim it is GPU-resident.</p>", "#2e86ab")}
+{card("NVIDIA Warp", "<p>Warp initialises on every run and, on this hardware, reports a CPU device. It computes nothing in a default engine step: cell mechanics is the only module that reaches a Warp kernel and it is disabled by default. The engine is CPU, and we do not claim it is GPU-resident.</p>", "#2e86ab")}
 {card("Bio-USD &mdash; our contribution", "<p>A draft open schema for biological entities in OpenUSD. Published Apache 2.0 with a citable concept DOI (10.5281/zenodo.23603569) and engaged directly by Pixar's team on the OpenUSD forum. Infrastructure the field can adopt, not a feature we keep.</p>", "#d9731f")}
 </div>''',
   "We are an Omniverse and BioNeMo user with a published OpenUSD contribution, so the partnership conversation is about an ecosystem contribution rather than a favour."))
@@ -263,7 +263,7 @@ S.append(slide("10 · Team: AI-led, and deliberately adding science",
  <div class="person">{headshot()}
   <h3>David Walker<span>Founder and CEO, Eyentelligence, Inc. &mdash; AI-led development &middot; Flower Mound, TX</span></h3>
   {li(["<b>Builds with AI as the primary method.</b> The whole pipeline &mdash; variant ingestion and somatic calling, HLA typing and neoantigen prediction, the ten-module agent-based tumour&ndash;immune engine, the literature-sourced parameter library, the OpenUSD and Omniverse layers &mdash; built by one founder working AI-first",
-       "<b>With the discipline to match the speed:</b> 3,841 automated tests; optimisations verified bit-identical before shipping; scaling measured and re-measured rather than asserted; every parameter sourced to a PMID or flagged ESTIMATE",
+       "<b>With the discipline to match the speed:</b> over 5,200 automated tests; optimisations verified bit-identical before shipping; scaling measured and re-measured rather than asserted; every parameter sourced to a PMID or flagged ESTIMATE",
        "Authored and published Bio-USD, the draft open OpenUSD schema for biological data, under Apache 2.0 with a citable DOI, engaged directly by Pixar's OpenUSD team",
        "<b>38 years in eyecare technology and supply chain</b> before this: Essilor of America 1989&ndash;2017; VP, AcuityLogic at Eyefinity 2019&ndash;2026, leading its first AI capabilities. Harvard Extension School ALM from September 2026, ALB expected 2027",
        "Cognisom is a <b>Harvard Innovation Labs</b> venture; Eyentelligence is an <b>NVIDIA Inception</b> member. <b>No formal scientific advisor is in place</b> &mdash; early conversations with a Harvard faculty member, nothing signed"])}

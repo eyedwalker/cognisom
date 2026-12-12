@@ -404,8 +404,22 @@ class ARSignalingModule(SimulationModule):
         # Intrinsic per-cell drive, applied LAST so the clamp above
         # keeps meaning what it meant: the ceiling is about what the
         # DRUG can do to this receptor, and a cell's own drive is a
-        # separate multiplier on top. 1.0 for every cell unless a run
-        # sets ar_drive_sigma, so this is identity by default.
+        # separate multiplier on top.
+        #
+        # NOT identity by default. This comment used to say it was, and
+        # that stopped being true when cellular_module's default moved
+        # to AR_DRIVE_SIGMA_SOURCED = 0.34; the sentence was simply
+        # never updated. MEASURED 2026-12-12 on a default-config
+        # CellularModule: 400 cancer cells drew 400 DISTINCT drives
+        # spanning 0.409-3.046, mean 1.075. Identity holds in exactly
+        # two cases, both decided in cellular_module.add_cell: a run
+        # that sets ar_drive_sigma to 0, and any NON-cancer cell at any
+        # sigma, because cell.ar_drive is only ever written for
+        # cell_type == 'cancer' and _drive_of falls through to its 1.0.
+        # Pinned counts do not move despite this -- see
+        # test_the_spread_is_on_by_default_and_still_changes_no_count
+        # -- because both AR couplings read suppression_fraction, which
+        # divides drive out, and NOT absolute signalling.
         return suppressed * self._drive_of(cell_id)
 
     def _drive_of(self, cell_id: int) -> float:

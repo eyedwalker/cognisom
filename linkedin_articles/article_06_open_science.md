@@ -14,7 +14,7 @@ I'm building cognisom—a GPU-accelerated cellular simulation platform with 9 in
 
 Conservative estimate of development value when complete: **$2 million** (based on comparable commercial platforms and development time).
 
-**We're committing to open source from day one.** MIT license. No restrictions. Anyone can use it, modify it, or build on it.
+**We're committing to open source from day one.** Apache License 2.0. No restrictions. Anyone can use it, modify it, or build on it.
 
 People think I'm crazy.
 
@@ -212,7 +212,7 @@ Open source creates a virtuous cycle:
 
 To be clear, we're not giving away everything:
 
-**Open Source (MIT License):**
+**Open Source (Apache License 2.0):**
 - Core simulation platform
 - Standard biological modules
 - Documentation and tutorials

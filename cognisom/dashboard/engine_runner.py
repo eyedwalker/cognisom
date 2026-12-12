@@ -409,6 +409,31 @@ def section_variant(
     )
     out.setdefault("spatial", {}).update(section_grid(layout["domain"]))
 
+    if population:
+        # The vessel lattice is sized from the same box as the cells and
+        # the grid -- section_bounds(n_normal, n_cancer, ...) -- but the
+        # vascular module reads that population out of its OWN `section`
+        # sub-dict, which until now carried geometry only. The cellular
+        # module overrides the spec from n_normal_cells/n_cancer_cells
+        # (cellular_module.py:1055-1058) and the grid is sized from
+        # layout['domain'] just above, so cells and grid both grew with
+        # the population while the lattice stayed at SECTION_SPEC's
+        # default 1960 + 80. Measured: a 10,000-cell run seeded a
+        # 240 x 241 x 299 um section and perfused it with the 35
+        # capillaries of a 57 um-deep box, leaving the median cell 88 um
+        # from a vessel and 63.7% of cells past the 50 um lethal corner,
+        # beyond which vascular_module.py:766 skips exchange entirely --
+        # so most of the tissue received no oxygen at all. With the
+        # population passed through it is 184 capillaries, a 15.5 um
+        # worst case and nothing past 25 um.
+        #
+        # Keyed on `population` so that a shipped preset -- which passes
+        # none -- is bit-identical: the default run's lattice is still
+        # built from the spec, not from its realised 1958 + 82.
+        for module in ("cellular", "vascular", "immune"):
+            out.setdefault(module, {}).setdefault("section", {}).update(
+                {"n_normal": n_normal, "n_cancer": n_cancer})
+
     lymphatic = out.get("lymphatic", {})
     if "ring_centre_um" in lymphatic:
         radius = float(layout["nodule_radius"])

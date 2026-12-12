@@ -77,7 +77,7 @@
 **Across All Articles:**
 - **Mechanistic vs Black-Box:** Real biology, not just ML predictions
 - **GPU-First:** Built for massive scale from day one
-- **Open Science:** MIT license, community-driven
+- **Open Science:** Apache License 2.0, community-driven
 - **Clinical Impact:** Real patients, real outcomes
 - **Unique Position:** Only platform combining all these features
 

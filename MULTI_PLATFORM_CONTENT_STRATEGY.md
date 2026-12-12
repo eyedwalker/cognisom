@@ -428,7 +428,7 @@ Real-time interactive visualization with 3 interfaces:
 Watch cancer cells divide, immune cells patrol, and treatments diffuse—all in real time.
 
 **Tweet 10:**
-Most important: cognisom is COMPLETELY OPEN SOURCE (MIT license).
+Most important: cognisom is COMPLETELY OPEN SOURCE (Apache License 2.0).
 
 Why? Because cancer research is too important to be locked behind proprietary walls.
 
@@ -997,7 +997,7 @@ Democratizes cancer research.
 Accelerates discoveries."
 
 **CTA (50-60s):**
-"MIT license. On GitHub now. Link in bio.
+"Apache License 2.0. On GitHub now. Link in bio.
 Star us and join the community."
 
 **Hashtags:** #OpenSource #CancerResearch #Science #GitHub #Community

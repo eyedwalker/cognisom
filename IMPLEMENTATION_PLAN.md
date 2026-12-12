@@ -50,7 +50,7 @@
 **Goal**: Secure compute access, set up infrastructure scaffolding, lock in free credits.
 
 #### 0.1 NVIDIA Inception Program Application
-- Prepare pitch deck emphasizing: GPU-first architecture, 9-module integration, cancer impact, MIT license
+- Prepare pitch deck emphasizing: GPU-first architecture, 9-module integration, cancer impact, Apache License 2.0
 - Apply at https://www.nvidia.com/en-us/startups/
 - Target: up to $100K AWS credits via AWS Activate partnership
 - Timeline: 2-4 weeks for review

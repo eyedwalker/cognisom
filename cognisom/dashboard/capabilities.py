@@ -352,9 +352,10 @@ LAYERS: Tuple[Layer, ...] = (
         "Scale and time",
         "How much tissue, for how long?",
         (
-            C("Fast engine with exact checkpoint and restart", BUILT,
-              "Cost grows about linearly with cells; roughly two seconds "
-              "per simulated hour at 2,000 cells.",
+            C("Exact checkpoint and restart", BUILT,
+              "A run resumes bit-identically. Cost does NOT grow linearly "
+              "with cell count -- see the note above; the figure that said "
+              "it did has been retired.",
               ("tests/test_a_run_can_be_resumed.py",)),
             C("Tissue size", PARTIAL,
               "About 2,000 cells, a quarter of a millimetre across. A 1 cm3 "
@@ -498,10 +499,12 @@ TARGETS: Tuple[Tuple[str, str], ...] = (
      "third despite being the deepest gap: vaccines act on exactly this."),
     ("Scale and time",
      "From thousands of cells over a day to millions over months. This is "
-     "an ALGORITHM problem before it is a hardware one: the engine is "
-     "already near-linear in cell count, the one super-linear term is the "
-     "immune target scan, and a spatial index for it exists in the "
-     "codebase with no callers. The oxygen grid is a separate, genuinely "
+     "an ALGORITHM problem before it is a hardware one: six diffusion "
+     "fields are each solved by a sparse factorisation, and together "
+     "those factorisations are about 84% of step time at 10,000 cells "
+     "-- oxygen, glucose and testosterone about a quarter of the step "
+     "each -- rebuilt whenever a cell divides, dies or crosses a voxel "
+     "boundary. Grid RESOLUTION is a separate, genuinely "
      "hard problem \u2014 a capillary is one voxel wide, so a coarser grid "
      "is not the fix. Cuts across the three above."),
     ("Validation",
@@ -516,13 +519,26 @@ TARGETS: Tuple[Tuple[str, str], ...] = (
 #: the first question a technical reader asks and the page used to state
 #: only the gap.
 SCALE_NOTE = (
-    "**Where the scale problem actually is.** Measured, not estimated: the "
-    "engine costs about 2.1 seconds per simulated hour at 2,000 cells and "
-    "grows very nearly linearly with cell count, so the arithmetic to a "
-    "million cells is not the obstacle. Two specific things are. The "
-    "immune system's search for targets is the one part that grows faster "
-    "than linearly, and a spatial index that would fix it already exists "
-    "in this codebase with nothing calling it. And the oxygen diffusion "
+    "**Where the scale problem actually is.** The engine is NOT "
+    "near-linear in cell count; an earlier measurement that said so was "
+    "taken on a configuration where half the cells had fallen outside "
+    "the diffusion grid, and it has been retired. What is measured is "
+    "that one KIND of term dominates. Six diffusion fields are each "
+    "solved by a sparse factorisation, and together those are about 84% "
+    "of step time at 10,000 cells -- oxygen, glucose and testosterone "
+    "about a quarter of the step each -- with every factorisation "
+    "rebuilt whenever a cell divides, dies or crosses a voxel boundary. "
+    "Per step the cost is bimodal: a step that rebuilds is around 94% "
+    "factorisation and a step that reuses the factors around 1%, so a "
+    "short run understates the share (72% averaged over four steps "
+    "against 84% over twenty-four). An iterative solve on the same "
+    "operator measured 38-46x faster at the shipped grid of 4,732 "
+    "unknowns, and the gap widens with problem size because the "
+    "iteration count stays flat while the factorisation does not -- but "
+    "only after eliminating the vessel-wall rows that make the operator "
+    "asymmetric. Without that step scipy's conjugate gradient returns a "
+    "finite field at a relative residual of 1e+23, together with a "
+    "status code nothing in this codebase checks. And the oxygen diffusion "
     "grid is a genuinely hard problem rather than a slow one \u2014 a "
     "capillary is a single voxel wide, so a coarser grid does not "
     "approximate it, it deletes it. Neither is a question of buying a "
