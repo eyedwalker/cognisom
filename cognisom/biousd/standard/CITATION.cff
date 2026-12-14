@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use Bio-USD, please cite it as below and name the version you wrote to."
 title: "Bio-USD: a convention for biological cells on OpenUSD"
-version: 0.5.0
-date-released: 2026-12-09
+version: 0.6.0
+date-released: 2026-12-10
 license: Apache-2.0
 doi: 10.5281/zenodo.23603569
 identifiers:

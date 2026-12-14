@@ -70,7 +70,8 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import (Any, Dict, Iterable, List, Mapping, Optional, Sequence,
+                    Tuple)
 
 import numpy as np
 
@@ -653,7 +654,8 @@ def write_cells(path: str, cells: Sequence[Any], *,
                 lod_pixels: float = 1000.0,
                 colour_by: Optional[str] = None,
                 colour_range: Optional[Tuple[float, float]] = None,
-                peptide: Optional[str] = None
+                peptide: Optional[str] = None,
+                sample: Optional[Mapping[str, Any]] = None
                 ) -> WriteResult:
     """Author ``cells`` as one PointInstancer and return what it cost.
 
@@ -661,6 +663,15 @@ def write_cells(path: str, cells: Sequence[Any], *,
     anything carrying ``position``, ``cell_type`` and the rest; the fields
     are read defensively because the engine's own cell objects and the
     schema's dataclass do not share a base class.
+
+    ``sample`` adds Bio-USD 0.6.0 descriptive metadata -- which organism,
+    which tissue, which disease. Whatever the caller passes,
+    ``bio:sample:tissueType`` is authored as ``in silico`` and cannot be
+    overridden, because there is no caller of this function for which it
+    is false: every cell it writes came out of the simulator. Making it a
+    default rather than a caller's duty is the point -- a provenance claim
+    that depends on each call site remembering is one that will be
+    missing from most files.
     """
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
 
@@ -674,7 +685,12 @@ def write_cells(path: str, cells: Sequence[Any], *,
     # cognisom/biousd/standard and a test holds the primvars authored
     # below equal to it.
     from cognisom.biousd.standard.vocabulary import VERSION as BIOUSD_VERSION
-    stage.GetRootLayer().customLayerData = {"bio:version": BIOUSD_VERSION}
+    from cognisom.biousd.standard.write import sample_layer_data
+    layer_data: Dict[str, Any] = {"bio:version": BIOUSD_VERSION}
+    layer_data.update(sample_layer_data(sample))
+    # Not negotiable, and last so it wins: see the docstring.
+    layer_data["bio:sample:tissueType"] = "in silico"
+    stage.GetRootLayer().customLayerData = layer_data
     result = WriteResult(path=path, cells=len(cells))
 
     if not cells:

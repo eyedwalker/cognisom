@@ -1,7 +1,7 @@
 # Bio-USD
 
 **Biological cells on OpenUSD, as a convention anyone can write to.**
-Draft v0.5.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569) · 0.5.0 is archived as [10.5281/zenodo.25018466](https://doi.org/10.5281/zenodo.25018466)
+Draft v0.6.0 · Apache 2.0 · [SPEC.md](SPEC.md) · concept DOI [10.5281/zenodo.23603569](https://doi.org/10.5281/zenodo.23603569), which currently resolves to 0.5.0 ([10.5281/zenodo.25018466](https://doi.org/10.5281/zenodo.25018466)) · 0.6.0 is not archived yet
 
 A Bio-USD file is an ordinary OpenUSD stage. Cells are instances of a
 `PointInstancer`; what each cell *is* rides along as per-instance primvars.
@@ -14,7 +14,7 @@ annotate their 150 million cells with the same identifiers.
 ```
 #usda 1.0
 (
-    customLayerData = { string "bio:version" = "0.5.0" }
+    customLayerData = { string "bio:version" = "0.6.0" }
     defaultPrim = "Cells"
     metersPerUnit = 1e-06
     upAxis = "Y"
@@ -71,7 +71,7 @@ print(table.n, table["bio:cell:ontologyTerm"])
 
 ```
 $ biousd-validate scene.usdc
-scene.usdc: CONFORMS to Bio-USD 0.5.0 -- 1 population(s), 2 cells, 0 error(s), 4 warning(s)
+scene.usdc: CONFORMS to Bio-USD 0.6.0 -- 1 population(s), 2 cells, 0 error(s), 4 warning(s)
   WARNING primvar.optional         /World/Cells: bio:cell:oxygen not present
   WARNING primvar.optional         /World/Cells: bio:cell:mhc1 not present
   WARNING primvar.optional         /World/Cells: bio:cell:peptide not present
@@ -82,7 +82,7 @@ scene.usdc
   OpenUSD validation framework: 29 validator(s), 4 finding(s), biousdValidators among them
     WARNING biousdValidators:CellPopulation.PrimvarOptional              /World/Cells: bio:cell:oxygen not present  [/World/Cells]
     ... one per optional primvar the scene does not carry
-  Bio-USD 0.5.0: 1 population(s), 2 cells, 0 error(s), 4 warning(s) (the same checks as the framework's biousdValidators above)
+  Bio-USD 0.6.0: 1 population(s), 2 cells, 0 error(s), 4 warning(s) (the same checks as the framework's biousdValidators above)
   => CONFORMS
 ```
 
@@ -282,6 +282,36 @@ useful or a nuisance, and what is missing for your tool to read it.
 See [CITATION.cff](CITATION.cff). Please cite the version you wrote to.
 
 ## Changes
+
+**0.6.0** (2026-12-10)
+
+- **What the population is a sample of.** Six optional keys in the root
+  layer's `customLayerData`: `bio:sample:organismTerm`,
+  `bio:sample:tissueTerm`, `bio:sample:diseaseTerm`,
+  `bio:sample:developmentStageTerm`, `bio:sample:assayTerm` and
+  `bio:sample:tissueType`. Until now a Bio-USD file said a great deal
+  about what was *in* it and nothing about where it came from.
+- They are the REQUIRED fields of CZI's [cross-modality schema
+  1.0.0](https://github.com/chanzuckerberg/data-guidance/blob/main/standards/cross-modality/1.0.0/schema.md),
+  spelled in the same ontologies (NCBITaxon, Uberon, Mondo/PATO, the
+  per-organism stage ontologies, EFO), so a stage can be described in the
+  vocabulary their federated data service indexes on without a
+  translation table. Only the term is carried, never the human-readable
+  label that schema pairs with it: a label is derivable from its CURIE,
+  and a derivable value stored twice goes stale beside a fresh one.
+- **`in silico` is ours.** `bio:sample:tissueType` adds it to that
+  schema's closed set of `tissue` / `organoid` / `cell culture`, so a
+  stage carrying it is not submittable as cross-modality-conforming
+  until the term exists upstream. It is here because without it a
+  simulated population cannot be told from an unannotated measured one.
+  The `tissue_slab_10k_cells` example now says it, which it always
+  should have.
+- **Absence is never reported.** A stage that asserts no provenance is
+  conforming and draws no warning, so these keys cannot change the
+  verdict on any file written before 0.6.0. A key that *is* present and
+  malformed is an error, and the writer refuses it outright rather than
+  defaulting: a wrong anatomy term is in range by construction and no
+  later check can catch it.
 
 **0.5.0** (2026-12-08)
 

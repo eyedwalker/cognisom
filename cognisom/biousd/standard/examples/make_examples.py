@@ -58,6 +58,27 @@ LINEAGES = (
 )
 
 
+#: What the slab example is a sample of, in the 0.6.0 descriptive keys.
+#: Every term was resolved by exact label against EBI OLS4 on
+#: 2026-12-10 rather than recalled, because a wrong CURIE here would be
+#: a citation a consumer believes. There is deliberately NO
+#: ``assayTerm``: these cells came from a seeded random number
+#: generator, not from an assay, and the key is omitted rather than
+#: filled with something plausible.
+#:
+#: ``tissueType`` is ``in silico`` and that is the whole reason the
+#: value exists. Every file in this directory is synthetic, and until
+#: 0.6.0 nothing inside them said so -- a consumer who found one had no
+#: way to tell it from a measured prostate section.
+SLAB_SAMPLE = {
+    "bio:sample:organismTerm": "NCBITaxon:9606",          # Homo sapiens
+    "bio:sample:tissueTerm": "UBERON:0002367",            # prostate gland
+    "bio:sample:diseaseTerm": "MONDO:0008315",            # prostate cancer
+    "bio:sample:developmentStageTerm": "HsapDv:0000087",  # human adult stage
+    "bio:sample:tissueType": "in silico",
+}
+
+
 def _illustrative_po2(x, extent):
     """pO2 in mmHg, falling off from a vessel on the +x face.
 
@@ -125,7 +146,7 @@ def main() -> int:
     # 2. A tissue slab, binary.
     path = os.path.join(HERE, "tissue_slab_10k_cells.usdc")
     if os.path.exists(path): os.remove(path)
-    write_cells(path, _cells(rng, 10_000, 500.0))
+    write_cells(path, _cells(rng, 10_000, 500.0), sample=SLAB_SAMPLE)
     made.append(path)
 
     # 3. Coloured by a per-cell field, with the ramp declared on the layer.

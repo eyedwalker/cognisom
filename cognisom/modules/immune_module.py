@@ -735,6 +735,40 @@ class ImmuneModule(SimulationModule):
         # tcr_repertoire. 'cognate' recognises only peptides this
         # repertoire has been assigned clones for, which is what makes
         # one target distinguishable from another.
+        # STILL THE HASH GATE, and this is the measurement that keeps it
+        # there rather than inertia.
+        #
+        # The hash gate decides both halves of recognition with SHA-256:
+        # receptor and pMHC are embedded as hash-seeded random unit
+        # vectors, so the best match over a repertoire is an order
+        # statistic of noise whose size depends on the clone count and
+        # nothing else. It recognises all 50 of the demo patient's
+        # predicted neoantigens, 200 random 9-mers, a non-mutant self
+        # peptide, and a peptide on an INVENTED HLA allele, and predicted
+        # binding never enters -- the same peptide scores identically at
+        # 1 nM and at 50,000 nM. It should go.
+        #
+        # MEASURED 2026-12-10, twice, over the 26 test files that hold
+        # assertions depending on recognition breadth:
+        #
+        #   flip alone                        34 failures / 13 files
+        #   flip + target_the_displayed_peptides   35 failures / 14 files
+        #
+        # The assignment did not help, and the reason is not a stale pin.
+        # mhc1_displayed_peptides is populated DURING a run -- the
+        # mutation path extends it, escape events re-filter it -- so an
+        # assignment made once in EngineRunner.build() sees only what a
+        # patient's founder cells display at t=0. A run driven by
+        # transformation rather than a patient displays nothing then,
+        # assigns nothing, and under the cognate gate recognises nothing:
+        # test_escape_is_selected_not_imposed drops from (4, 37) kills to
+        # (0, 0).
+        #
+        # So flipping this needs the assignment to be CONTINUOUS (on
+        # PEPTIDE_PRESENTED, or re-resolved at recognition) rather than a
+        # snapshot. Until then the flip trades a saturated gate for a
+        # blind one, and a blind gate is worse: it looks like an immune
+        # system and kills nothing.
         self.tcr_specificity = str(
             self.config.get('tcr_specificity', SPECIFICITY_HASH))
         # Whether a peptide's predicted binding affinity scales how much
@@ -819,6 +853,26 @@ class ImmuneModule(SimulationModule):
                 f"tcr_specificity={SPECIFICITY_COGNATE!r}: under the "
                 "hash gate every peptide is already recognised, so "
                 "naming a target would change nothing")
+        # NOT A PRECURSOR FREQUENCY, and the distinction matters because
+        # the obvious reading is wrong. Recognition is a property of the
+        # REPERTOIRE, not of a T cell: _recognize calls
+        # best_match(presentation) and passes no immune cell, so ONE
+        # assigned clone makes every tumour-reactive T cell recognise that
+        # peptide. Raising this number does not raise the share of T cells
+        # that can see the tumour.
+        #
+        # What it does change is WHICH clone answers: _cognate_match takes
+        # the most abundant assigned clone, so the number only decides
+        # whose exhaustion counter the engagements land on.
+        #
+        # The share of intratumoral CD8 T cells that recognise the tumour
+        # is a different parameter with its own source:
+        # kill_calibration.TCELL_TUMOUR_REACTIVE_FRACTION (Scheper 2019,
+        # PMID 30510250, ~10% and in two of four patients none), reached
+        # through tcell_tumour_reactive_fraction. Sourcing a naive
+        # precursor frequency onto THIS key -- Alanio 2010 measured 0.6 to
+        # 5.3 per million naive CD8s in blood -- would be a category error
+        # twice over: wrong compartment, and wrong mechanism.
         self.tcell_target_clones = int(
             self.config.get('tcell_target_clones', 1))
         # Exhaustion on a clock (days of antigen exposure, Philip 2017),
