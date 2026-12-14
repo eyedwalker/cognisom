@@ -75,7 +75,7 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 try:
-    from pxr import Gf, Sdf, UsdGeom, UsdLux, UsdShade, Vt
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
     USD_AVAILABLE = True
 except ImportError:  # pragma: no cover - exercised on machines without usd-core
     USD_AVAILABLE = False
@@ -890,6 +890,10 @@ def author_event_camera(
     aspect: float = 16.0 / 9.0,
     distance_scale: float = 2.5,
     backdrop_color: Tuple[float, float, float] = (0.020, 0.024, 0.038),
+    orbit_degrees: float = 0.0,
+    orbit_frames: Optional[Tuple[float, float]] = None,
+    orbit_samples: int = 0,
+    orbit_elevation_deg: Optional[float] = None,
 ) -> Dict[str, Any]:
     """A camera that frames a sphere of interest, plus a backdrop.
 
@@ -917,13 +921,21 @@ def author_event_camera(
     if needed > dist:
         dist = needed * 1.05
 
-    az = math.radians(azimuth_deg)
-    el = math.radians(elevation_deg)
-    eye = Gf.Vec3d(
-        cx + dist * math.cos(el) * math.cos(az),
-        cy + dist * math.cos(el) * math.sin(az),
-        cz + dist * math.sin(el),
-    )
+    def _eye_at(az_deg: float, el_deg: float) -> Gf.Vec3d:
+        a = math.radians(az_deg)
+        e = math.radians(el_deg)
+        return Gf.Vec3d(
+            cx + dist * math.cos(e) * math.cos(a),
+            cy + dist * math.cos(e) * math.sin(a),
+            cz + dist * math.sin(e),
+        )
+
+    def _look_from(eye_pt: Gf.Vec3d) -> Gf.Matrix4d:
+        m = Gf.Matrix4d(1.0)
+        m.SetLookAt(eye_pt, Gf.Vec3d(cx, cy, cz), Gf.Vec3d(0, 0, 1))
+        return m.GetInverse()
+
+    eye = _eye_at(azimuth_deg, elevation_deg)
     cam = UsdGeom.Camera.Define(stage, path)
     cam.CreateFocalLengthAttr().Set(float(focal_length))
     cam.CreateHorizontalApertureAttr().Set(aperture)
@@ -936,11 +948,42 @@ def author_event_camera(
     # distance, the backdrop at 12x included.
     cam.CreateClippingRangeAttr().Set(
         Gf.Vec2f(float(dist * 0.01), float(dist * 13.0)))
-    view = Gf.Matrix4d(1.0)
-    view.SetLookAt(eye, Gf.Vec3d(cx, cy, cz), Gf.Vec3d(0, 0, 1))
     xf = UsdGeom.Xformable(cam)
     xf.ClearXformOpOrder()
-    xf.AddTransformOp().Set(view.GetInverse())
+    op = xf.AddTransformOp()
+    # The DEFAULT value is always the static pose, so a renderer that
+    # ignores time -- and every existing caller -- sees exactly what it
+    # saw before. The orbit is added as time samples on top; USD prefers
+    # a time sample over the default when one is queried at a time.
+    op.Set(_look_from(eye))
+
+    orbit = None
+    if orbit_degrees and orbit_frames and orbit_samples >= 2:
+        first_tc, last_tc = (float(orbit_frames[0]), float(orbit_frames[1]))
+        if last_tc > first_tc:
+            el_end = (elevation_deg if orbit_elevation_deg is None
+                      else float(orbit_elevation_deg))
+            n = int(orbit_samples)
+            for i in range(n):
+                t = i / float(n - 1)
+                tc = first_tc + t * (last_tc - first_tc)
+                op.Set(_look_from(_eye_at(
+                    azimuth_deg + t * float(orbit_degrees),
+                    elevation_deg + t * (el_end - elevation_deg),
+                )), Usd.TimeCode(tc))
+            orbit = {
+                "degrees": float(orbit_degrees),
+                "samples": n,
+                "first": first_tc,
+                "last": last_tc,
+                "elevation_from": float(elevation_deg),
+                "elevation_to": float(el_end),
+            }
+            # The distance is deliberately NOT animated. The clipping
+            # range above is derived from `dist`, and a dolly would move
+            # the backdrop (parented at 12x dist) through the far plane
+            # -- the same transparent-background bug the comment above
+            # records. Orbit and tilt only.
 
     back_d = dist * 12.0
     bw = back_d * (aperture / 2.0) / float(focal_length) * 1.2
@@ -962,6 +1005,10 @@ def author_event_camera(
         # Where to hang the legend quad: inside the near plane, which is
         # no longer at 0.1.
         "legend_distance": float(dist * 0.02),
+        # None when the camera is static. A caller that asked for an
+        # orbit and gets None back asked for one it did not get -- the
+        # guard is orbit_samples >= 2 and last > first.
+        "orbit": orbit,
     }
 
 

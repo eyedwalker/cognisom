@@ -22,6 +22,9 @@ Environment:
     COGNISOM_CAPTURE_DIR      where the PNGs go
     COGNISOM_CAPTURE_SETTLE   updates to run before the FIRST capture
     COGNISOM_CAPTURE_SUBFRAMES updates per frame, for RTX accumulation
+    COGNISOM_CAPTURE_EVERY    stride over authored time codes (1 = all)
+    COGNISOM_CAPTURE_WIDTH    capture width  (0 = leave the app's choice)
+    COGNISOM_CAPTURE_HEIGHT   capture height (0 = leave the app's choice)
     COGNISOM_CELL_OPACITY     as in open_cognisom_stage.py
 """
 import asyncio
@@ -54,6 +57,17 @@ SETTLE = int(os.environ.get("COGNISOM_CAPTURE_SETTLE", "240"))
 # one update per frame gives a visibly noisier image than the live viewer,
 # because the live viewer is accumulating continuously on a still camera.
 SUBFRAMES = int(os.environ.get("COGNISOM_CAPTURE_SUBFRAMES", "12"))
+# Stride over the stage's authored time codes. The shipped stage authors
+# 1681 of them at 24 fps, and rendering every one is ~14 minutes on an
+# A10G -- too slow to iterate on lighting or framing. EVERY=20 gives 85
+# frames in well under a minute. It defaults to 1 so a release render is
+# unaffected, and the encoded frame rate must be divided to match: 1681
+# frames at 60 fps and 85 frames at 3 fps are both 28 seconds.
+EVERY = max(1, int(os.environ.get("COGNISOM_CAPTURE_EVERY", "1")))
+# Capture resolution. Applied to the VIEWPORT, not the window; see the
+# comment at the assignment. 0 means leave whatever the app chose.
+WIDTH = int(os.environ.get("COGNISOM_CAPTURE_WIDTH", "0"))
+HEIGHT = int(os.environ.get("COGNISOM_CAPTURE_HEIGHT", "0"))
 
 
 def _log(msg):
@@ -188,7 +202,9 @@ async def _run():
 
     first = int(stage.GetStartTimeCode())
     last = int(stage.GetEndTimeCode())
-    _log(f"frames {first}-{last}; settling {SETTLE} updates")
+    wanted = list(range(first, last + 1, EVERY))
+    _log(f"frames {first}-{last} every {EVERY} -> {len(wanted)} captures; "
+         f"settling {SETTLE} updates")
     for _ in range(SETTLE):
         await app.next_update_async()
 
@@ -202,13 +218,31 @@ async def _run():
 
     from omni.kit.viewport.utility import get_active_viewport
     viewport = get_active_viewport()
+
+    # capture_viewport_to_file writes at the VIEWPORT's resolution, so
+    # --/app/window/width is not the knob: a headless Kit has no window
+    # and the flag is accepted and ignored. A 2026-12-14 render asked for
+    # 1920x1080 that way and silently produced 1280x720. Set it here, and
+    # LOG WHAT IT BECAME rather than what was asked for -- those are the
+    # same value only when the assignment worked.
+    if WIDTH and HEIGHT:
+        try:
+            viewport.resolution = (WIDTH, HEIGHT)
+        except Exception as exc:                 # noqa: BLE001
+            _log(f"could not set viewport resolution: {exc}")
+    try:
+        _log(f"viewport resolution is {tuple(viewport.resolution)} "
+             f"(asked for {WIDTH}x{HEIGHT})")
+    except Exception as exc:                     # noqa: BLE001
+        _log(f"could not read viewport resolution: {exc}")
+
     timeline = omni.timeline.get_timeline_interface()
     timeline.stop()
 
     digests = []
     t0 = time.monotonic()
     written = 0
-    for i, frame in enumerate(range(first, last + 1)):
+    for i, frame in enumerate(wanted):
         timeline.set_current_time(frame / stage.GetTimeCodesPerSecond())
         for _ in range(SUBFRAMES):
             await app.next_update_async()
@@ -223,7 +257,7 @@ async def _run():
 
         if i % 10 == 0:
             rate = (i + 1) / max(1e-6, time.monotonic() - t0)
-            _log(f"frame {i + 1}/{last - first + 1} ({rate:.2f} frames/s)")
+            _log(f"frame {i + 1}/{len(wanted)} ({rate:.2f} frames/s)")
 
     distinct = len(set(digests))
     _log(f"wrote {written} frames to {OUT_DIR}")

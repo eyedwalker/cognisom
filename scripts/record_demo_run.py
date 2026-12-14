@@ -149,7 +149,24 @@ def main() -> int:
                          "that happen to use the same settings -- which is "
                          "the only honest way to put an RTX render beside "
                          "the matplotlib recording on one page.")
+    ap.add_argument("--usd-orbit", type=float, default=0.0, metavar="DEG",
+                    help="animate the exported camera this many degrees "
+                         "around the tumour over the run's full time range "
+                         "(360 = one revolution). Default 0 = the fixed "
+                         "viewpoint the shipped recording uses. A moving "
+                         "camera over a changing tumour makes it impossible "
+                         "to tell which of the two moved, so this is for a "
+                         "fly-through, not for a before/after comparison.")
+    ap.add_argument("--usd-orbit-elevation", type=float, default=None,
+                    metavar="DEG",
+                    help="elevation to finish the orbit at, in degrees; the "
+                         "camera tilts from its start elevation to this one "
+                         "as it sweeps. Default: hold the start elevation.")
     args = ap.parse_args()
+
+    if args.usd_orbit and not args.usd:
+        ap.error("--usd-orbit only means something with --usd: there is no "
+                 "stage to animate a camera in otherwise.")
 
     from cognisom.dashboard.engine_runner import EngineRunner
     from cognisom.dashboard.sim_request import (
@@ -557,7 +574,10 @@ def main() -> int:
 
             usd_path = Path(args.usd)
             usd_path.parent.mkdir(parents=True, exist_ok=True)
-            usd_report = write_run(str(usd_path), runner)
+            usd_report = write_run(
+                str(usd_path), runner,
+                orbit_degrees=args.usd_orbit,
+                orbit_elevation_deg=args.usd_orbit_elevation)
             usd_kills = usd_report.markers["drawn"].get("kill", 0)
             facts["usd_stage"] = usd_path.name
             facts["usd_kill_markers"] = int(usd_kills)
