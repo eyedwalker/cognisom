@@ -227,3 +227,49 @@ def test_it_is_called_after_the_peptides_exist():
     assert present < target, (
         "the peptides are targeted before presentation has put any on a "
         "cell, so nothing will be found")
+
+
+# ── what the clone count is, and is not ──────────────────────────────
+
+
+def test_one_clone_is_enough_for_every_t_cell_to_recognise():
+    """``tcell_target_clones`` is not a precursor frequency.
+
+    The obvious reading -- more clones, more T cells that can see the
+    tumour -- is wrong, and worth a test because someone will try to
+    source this key as a frequency. Recognition is a property of the
+    REPERTOIRE: ``_recognize`` calls ``best_match(presentation)`` and
+    passes no immune cell. So one assigned clone already answers for
+    every tumour-reactive T cell, and raising the count changes only
+    WHICH clone answers (``_cognate_match`` takes the most abundant),
+    hence whose exhaustion counter the engagements land on.
+
+    The share of intratumoral CD8 T cells that recognise the tumour is a
+    different parameter with its own source: Scheper 2019, PMID
+    30510250, reached through ``tcell_tumour_reactive_fraction``.
+    """
+    cells = [_Cell("cancer", [_pres("SIINFEKL", 0.9)])]
+    one = _module(SPECIFICITY_COGNATE, cells, tcell_target_clones=1)
+    one.target_the_displayed_peptides()
+    many = _module(SPECIFICITY_COGNATE, cells, tcell_target_clones=25)
+    many.target_the_displayed_peptides()
+
+    pres = _pres("SIINFEKL", 0.9)
+    assert one._tcr_repertoire.best_match(pres).is_recognized
+    assert many._tcr_repertoire.best_match(pres).is_recognized, (
+        "25 clones recognise; so does 1 -- that is the point")
+    assert len(one._tcr_repertoire.cognate_targets()["SIINFEKL"]) == 1
+    assert len(many._tcr_repertoire.cognate_targets()["SIINFEKL"]) == 25
+
+
+def test_the_clone_count_is_documented_as_not_a_frequency():
+    """A comment, asserted, because the category error is the risk."""
+    import inspect
+
+    from cognisom.modules import immune_module
+
+    src = inspect.getsource(immune_module.ImmuneModule.__init__)
+    assert "NOT A PRECURSOR FREQUENCY" in src
+    assert "30510250" in src, (
+        "the comment should point at the parameter that IS the share of "
+        "tumour-reactive T cells")
