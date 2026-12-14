@@ -47,8 +47,9 @@ skips both registrations.
 import os as _os
 
 from .vocabulary import (  # noqa: F401
-    API_SCHEMA, CARRIER, CELL_CURIE_PREFIXES, CELL_PHASES, CELL_PRIMVARS,
-    CELL_TYPES, CORE_LAYER_DATA, CURIE_PREFIXES, CZI_TISSUE_TYPES,
+    API_SCHEMA, ARCHIVED_VERSION, ARCHIVED_VERSION_DOI, CARRIER,
+    CELL_CURIE_PREFIXES, CELL_PHASES, CELL_PRIMVARS, CELL_TYPES,
+    CONCEPT_DOI, CORE_LAYER_DATA, CURIE_PREFIXES, CZI_TISSUE_TYPES,
     FIELD_API_SCHEMA, FIELD_ATTRS, FIELD_CARRIER, FIELD_UNITS, LAYER_DATA,
     LIBRARY_NAME, METERS_PER_UNIT, ONTOLOGY_PREFIXES, REQUIRED_FIELD_ATTRS,
     REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS, SAMPLE_KEYS,
@@ -105,7 +106,11 @@ else:
 
 __version__ = VERSION
 __all__ = [
-    "VERSION", "__version__", "METERS_PER_UNIT", "CELL_PRIMVARS", "CELL_TYPES",
+    # VERSION is the DRAFT in this tree; ARCHIVED_VERSION is what a reader
+    # can install. Anything publishing an instruction or a DOI must use the
+    # latter -- see the comment on VERSION in vocabulary.py.
+    "VERSION", "__version__", "ARCHIVED_VERSION", "ARCHIVED_VERSION_DOI",
+    "CONCEPT_DOI", "METERS_PER_UNIT", "CELL_PRIMVARS", "CELL_TYPES",
     "CELL_PHASES", "CURIE_PREFIXES", "LAYER_DATA", "CARRIER", "REQUIRED_PRIMVARS",
     "VALIDATOR_CODES", "API_SCHEMA", "LIBRARY_NAME", "Primvar", "is_curie", "iri_for",
     "render_spec_markdown", "write_cells", "read_cells", "read_stage", "validate",

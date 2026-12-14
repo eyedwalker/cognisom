@@ -33,7 +33,37 @@ from typing import Dict, Optional, Tuple
 
 #: Semantic version of the vocabulary. A stage records the version it
 #: was written to in its layer data as ``bio:version``.
+#:
+#: THIS IS THE DRAFT IN THIS TREE, not necessarily what anyone can
+#: install. The two were the same number for most of this package's life
+#: and a reader cannot tell them apart by looking, which is how 0.6.0
+#: reached three public Cognisom surfaces as a released, archived
+#: version: the roadmap row, both ``pip install`` commands on
+#: ``?page=biousd`` and the served ``audit.html`` all composed their
+#: claim out of this constant. Two of those were instructions that no
+#: longer resolved -- ``@v0.6.0`` is not a tag -- where the previous
+#: deploy's ``@v0.5.0`` did. Anything stating what a reader can GET must
+#: read ``ARCHIVED_VERSION`` below instead.
 VERSION = "0.6.0"
+
+#: The newest version that is actually RELEASED AND ARCHIVED: a tag on
+#: the public mirror and a Zenodo record. Bump it in the same change
+#: that cuts the release, not in the change that starts the next draft.
+#:
+#: Held to ``CITATION.cff`` by
+#: ``test_biousd_is_publishable.py::test_the_archived_version_is_the_one_citation_cff_has_a_doi_for``
+#: so it cannot drift from the file that records the DOIs, and against
+#: the mirror's real tags by the network-marked test beside it.
+ARCHIVED_VERSION = "0.5.0"
+
+#: Version DOI of ``ARCHIVED_VERSION`` -- NOT of ``VERSION``. Quoting
+#: this one beside ``VERSION`` is how ``?page=biousd`` came to attribute
+#: 0.5.0's record to 0.6.0.
+ARCHIVED_VERSION_DOI = "10.5281/zenodo.25018466"
+
+#: Concept DOI: resolves to whatever is newest-archived, so it is the
+#: one to cite and the one that stays correct across releases.
+CONCEPT_DOI = "10.5281/zenodo.23603569"
 
 #: The codeless applied API schema that declares the primvars below on a
 #: PointInstancer (since 0.2.0). Its identifier is what a file carries in
