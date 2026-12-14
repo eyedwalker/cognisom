@@ -31,7 +31,7 @@ import logging
 import numpy as np
 import pytest
 
-from cognisom.core.tissue_config import TissueScaleConfig
+from cognisom.core.tissue_config import CAPILLARY_PO2, TissueScaleConfig
 from cognisom.core.tissue_engine import TissueSimulationEngine
 
 
@@ -86,12 +86,27 @@ def test_the_implicit_scheme_actually_consumes_oxygen():
     hi = max(float(f.max()) for f in after)
     assert lo < hi, "no gradient formed, so nothing is consuming locally"
     # Backward Euler is monotone -- (I - rL)^-1 has non-negative entries -- so
-    # the field cannot genuinely exceed its boundary value. What is left is
-    # float32 rounding: the fields are float32, 0.21 is 0.20999999 in float32,
-    # and the measured overshoot is a constant 1.127e-07 (7.6 ULP) that does
-    # NOT grow -- identical at 10, 40, 100 and 300 steps. The tolerance is
-    # sized for that, not for drift, which this would still catch.
-    assert hi <= 0.21 + 1e-6, f"oxygen exceeded arterial by {hi - 0.21:.3e}"
+    # the field cannot genuinely exceed its boundary value. That boundary is
+    # the field's OWN initial_value, which _place_vessels pins the vessel
+    # voxels at; for oxygen it is CAPILLARY_PO2 = 40/760 = 0.0526.
+    #
+    # It is NOT 0.21. This compared against 0.21 until 2026-12-13 -- a ceiling
+    # 3.99x above the thing it guards -- so the field could have risen almost
+    # fourfold past its boundary and this still passed. MEASURED headroom at
+    # the time: hi = 0.0526316 against a ceiling of 0.210001, i.e. 0.157
+    # absolute of slack in a guard whose stated purpose is that there is none.
+    # The 0.21 came from the modules engine, where 0.21 IS arterial; this
+    # engine is in fractions of an atmosphere and 0.21 would be 159.6 mmHg.
+    #
+    # What is left is float32 rounding, a few ULP that does NOT grow with step
+    # count. The tolerance is sized for that, not for drift.
+    ceiling = TissueScaleConfig.small_test().fields["oxygen"].initial_value
+    assert ceiling == CAPILLARY_PO2, (
+        "the oxygen field's boundary is no longer CAPILLARY_PO2, so this "
+        "guard is measuring against the wrong number again")
+    assert hi <= ceiling + 1e-6, (
+        f"oxygen exceeded its {ceiling:.7f} boundary "
+        f"({ceiling * 760:.1f} mmHg) by {hi - ceiling:.3e}")
     assert lo >= 0.0, "oxygen went negative"
 
 

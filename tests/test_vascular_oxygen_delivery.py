@@ -16,20 +16,62 @@ import numpy as np
 import pytest
 
 from cognisom.core import SimulationConfig, SimulationEngine
-from cognisom.modules.cellular_module import CellularModule
-from cognisom.modules.vascular_module import VascularModule
+from cognisom.modules.cellular_module import ANOXIC_O2_LEVEL, CellularModule
+from cognisom.modules.vascular_module import (
+    CAPILLARY_O2_LEVEL, HYPOXIC_O2_LEVEL, MMHG_PER_O2_LEVEL, VascularModule)
 
 # cellular_module._update_metabolism / gpu.cell_ops.update_metabolism_vectorized
 O2_DEMAND_NORMAL = 0.15      # per hour
 O2_DEMAND_CANCER = 0.10
 GLUCOSE_DEMAND_CANCER = 0.50  # mM per hour
-# cellular_module.update death test
-O2_DEATH = 0.02
 GLUCOSE_DEATH = 0.5
-# vascular_module._check_hypoxia
-O2_HYPOXIC = 0.05
-ARTERIAL_O2 = 0.21
 ARTERIAL_GLUCOSE = 5.0
+
+# IMPORTED, NOT COPIED -- and that is the point of this block.
+#
+# These three were local literals until 2026-12-13: O2_DEATH = 0.02 with
+# the comment "cellular_module.update death test", O2_HYPOXIC = 0.05 for
+# _check_hypoxia, and BLOOD_O2 = 0.21 for the vessel wall. Every one
+# went stale and the suite stayed green, because a copy cannot notice
+# that its owner moved:
+#
+#   * cellular_module retired 0.02 for ANOXIC_O2_LEVEL (0.071 mmHg,
+#     Papandreou 2005) on 2026-10-26, commit 02c2b6e. This file kept
+#     asserting 0.02 for 48 days, and because the permeability was
+#     DERIVED from the same stale 0.02, the derivation test below
+#     confirmed the engine against the number the engine was wrong
+#     about. Both sides of an identity read the same stale literal.
+#   * 0.05 (23.8 mmHg) was never hypoxia by any cited definition.
+#   * 0.21 is the SCALE ANCHOR, not a vessel: a capillary carries
+#     CAPILLARY_O2_LEVEL = 40 mmHg (Tsai 2003, PMID 12843412).
+#
+# So: import the owners' constants, and pin the mmHg each one means
+# beside the claim it supports. See tests/test_the_oxygen_scales_do_not_cross.py
+O2_DEATH = ANOXIC_O2_LEVEL
+O2_HYPOXIC = HYPOXIC_O2_LEVEL
+BLOOD_O2 = CAPILLARY_O2_LEVEL
+
+
+def test_the_imported_oxygen_thresholds_are_the_physical_values_claimed():
+    """Each constant this file reasons with means what its source says.
+
+    The guard that the imports above are not merely *some* number: a
+    rename or a re-anchor that changed what they mean in mmHg would
+    pass every other test in this file and fail this one.
+    """
+    assert BLOOD_O2 * MMHG_PER_O2_LEVEL == pytest.approx(40.0), (
+        "the capillary wall is no longer 40 mmHg (Tsai 2003)")
+    assert O2_HYPOXIC * MMHG_PER_O2_LEVEL == pytest.approx(10.0), (
+        "the hypoxia flag is no longer the HP10 cut the prostate "
+        "electrode series (Movsas, Milosevic) report")
+    assert O2_DEATH * MMHG_PER_O2_LEVEL == pytest.approx(0.0713, abs=1e-4), (
+        "the anoxic threshold is no longer Papandreou 2005's 0.01% O2")
+    # ... and they are ordered, which is what makes a viable hypoxic
+    # compartment possible at all: a cell can be below the hypoxia cut
+    # and still a long way above the level that kills it.
+    assert O2_DEATH < O2_HYPOXIC < BLOOD_O2
+    assert O2_HYPOXIC / O2_DEATH == pytest.approx(140.3, rel=1e-3), (
+        "the alive-but-hypoxic band changed width")
 
 
 BASELINE_DT = 0.05
@@ -107,15 +149,22 @@ def test_normal_tissue_survives_a_day_of_the_baseline_scenario():
     assert vas.total_O2_delivered > 250.0, vas.total_O2_delivered
 
     # Nothing may exceed what the blood carries.
-    assert o2.max() <= ARTERIAL_O2 + 1e-12
-    assert np.array([c.oxygen for c in cancer]).max() <= ARTERIAL_O2 + 1e-12
+    assert o2.max() <= BLOOD_O2 + 1e-12
+    assert np.array([c.oxygen for c in cancer]).max() <= BLOOD_O2 + 1e-12
 
 
 def test_exchange_radius_is_the_lethal_corner():
     """A cell at the exchange radius must sit at its own death threshold.
 
     That identity is what fixes permeability_O2 and permeability_glucose
-    with no free parameter: permeability = q_max / (C_arterial - C_death).
+    with no free parameter: permeability = q_max / (C_blood - C_death).
+
+    Both O2 inputs are now the owning modules' constants. While C_death
+    was a local 0.02 this assertion could not fail: the engine derived
+    permeability from 0.02 and the test checked it against 0.02, so the
+    identity held by construction for 48 days after 0.02 stopped being
+    the threshold that kills. Reading ANOXIC_O2_LEVEL instead is what
+    turns it back into a check.
     """
     with redirect_stdout(io.StringIO()):
         vas = VascularModule()           # must construct with no config
@@ -128,7 +177,7 @@ def test_exchange_radius_is_the_lethal_corner():
     # ... so the steady state there is the death threshold, for the most
     # demanding cell type in each species.
     k_o2 = cap.permeability_O2 * 1.0
-    assert ARTERIAL_O2 - O2_DEMAND_NORMAL / k_o2 == pytest.approx(O2_DEATH, abs=1e-6)
+    assert BLOOD_O2 - O2_DEMAND_NORMAL / k_o2 == pytest.approx(O2_DEATH, abs=1e-6)
 
     k_gluc = cap.permeability_glucose * 1.0
     assert (ARTERIAL_GLUCOSE - GLUCOSE_DEMAND_CANCER / k_gluc
@@ -163,11 +212,11 @@ def test_a_hypoxic_core_is_still_reachable():
 
     # 40um rather than 45um for the outer probe: the calibration puts the
     # steady state at exactly the death threshold at r = 50um, so a cell at
-    # 45um sits ~0.001 above it and its fate depends on the O(q*dt) offset
-    # of the time-stepping scheme. 40um has a 20% margin and still lies in
-    # the outer, hypoxic half of the cylinder.
+    # 45um sits close to it and its fate depends on the O(q*dt) offset
+    # of the time-stepping scheme. 40um keeps a margin and still lies in
+    # the outer, hypoxic part of the cylinder.
     ids = {d: cel.add_cell(position=[0.0, float(d), 0.0], cell_type="normal")
-           for d in (10, 20, 30, 40, 60)}
+           for d in (10, 20, 25, 30, 40, 60)}
 
     dt = 0.05
     for _ in range(int(round(24.0 / dt))):
@@ -179,21 +228,60 @@ def test_a_hypoxic_core_is_still_reachable():
         cell = cel.cells.get(cid)
         return cell if (cell is not None and cell.alive) else None
 
-    # Inner half of the cylinder: alive and normoxic.
+    # Two reads, and they differ by a known amount -- so each claim is
+    # pinned on the read that is invariant for it. `cell.oxygen` after a
+    # step is POST-delivery and carries +q*dt = +0.0075 (3.6 mmHg at
+    # dt=0.05); `get_O2_at_position` and `_check_hypoxia` both use the
+    # post-consumption steady state C*, which is splitting-invariant and
+    # is what the lethal-corner condition is written about.
+    assert state(25).oxygen - vas.get_O2_at_position(
+        np.array([0.0, 25.0, 0.0])) == pytest.approx(
+            O2_DEMAND_NORMAL * dt, abs=1e-4), (
+        "the post-delivery offset is no longer one step of demand")
+
+    # Near the vessel: alive and normoxic.
     for d in (10, 20):
         cell = state(d)
         assert cell is not None, f"cell at {d}um died"
         assert cell.oxygen > O2_HYPOXIC, f"cell at {d}um is hypoxic"
-    # Outer half: alive but hypoxic -- this is the hypoxic core.
-    for d in (30, 40):
+    # The viable hypoxic compartment: alive, under the HP10 cut, and a
+    # long way above the level that kills. THIS IS THE BAND THE ENGINE
+    # DID NOT HAVE. Until 2026-12-13 permeability was derived against a
+    # 0.02 death threshold, which put the lethal corner at 9.5 mmHg --
+    # 134x above the level that actually kills -- so the whole supplied
+    # cylinder sat above 9.5 mmHg and a cell stepping past 50um fell
+    # from 9.5 mmHg to nothing. vascular_module's own measured pitch
+    # table recorded the consequence: the 0.071-10 mmHg band held 1 cell
+    # of 2,077, and HP10 equalled the anoxic fraction at every pitch --
+    # "a cell is comfortable or it is dead, with nothing in between".
+    for d in (25, 30, 40):
         cell = state(d)
         assert cell is not None, f"cell at {d}um died"
         assert O2_DEATH < cell.oxygen < O2_HYPOXIC, (
             f"cell at {d}um has O2 {cell.oxygen:.4f}, wanted hypoxic-but-alive"
         )
-    # Beyond the Krogh radius there is no supply at all.
+    # The band is GRADED, not a step: the steady state falls
+    # monotonically across it and spans most of a decade in pO2.
+    band = [vas.get_O2_at_position(np.array([0.0, float(d), 0.0]))
+            for d in (20, 25, 30, 40)]
+    assert all(a > b for a, b in zip(band, band[1:])), band
+    assert band[0] / band[-1] > 5.0, (
+        f"the hypoxic band spans only {band[0] / band[-1]:.1f}x in pO2")
+    # Pinned beside the claim, in the unit a reader can check (mmHg):
+    # 9.8, 6.3, 3.8, 0.9 -- straddling the 6.8 mmHg median Milosevic 2012
+    # measured by electrode in 247 localized prostate cancers. Under the
+    # pre-2026-12-13 calibration the same four probes read 100.0, 98.3,
+    # 90.0 and 62.4 mmHg: every one of them normoxic.
+    mmhg = [o * MMHG_PER_O2_LEVEL for o in band]
+    assert mmhg[0] == pytest.approx(9.8, abs=0.4), mmhg
+    assert mmhg[1] == pytest.approx(6.3, abs=0.4), mmhg
+    assert mmhg[2] == pytest.approx(3.8, abs=0.4), mmhg
+    assert mmhg[3] == pytest.approx(0.9, abs=0.4), mmhg
+    # Beyond the Krogh radius there is no supply at all. The cutoff is
+    # only honest because the profile reaches the death threshold there:
+    # 0.07 mmHg at r = Rt, by the lethal-corner condition.
     assert state(60) is None, "a cell outside the exchange radius survived"
-    assert vas.hypoxic_regions == 2, vas.hypoxic_regions
+    assert vas.hypoxic_regions == 4, vas.hypoxic_regions
 
 
 def test_delivery_does_not_depend_on_the_discretisation():
@@ -226,7 +314,7 @@ def test_a_cell_can_never_exceed_blood_levels_at_any_time_step():
     for dt in (0.01, 0.5, 5.0):
         vas, cel = _baseline(duration=10 * dt, dt=dt)
         for cell in cel.cells.values():
-            assert cell.oxygen <= ARTERIAL_O2 + 1e-12, (dt, cell.oxygen)
+            assert cell.oxygen <= BLOOD_O2 + 1e-12, (dt, cell.oxygen)
             assert cell.glucose <= ARTERIAL_GLUCOSE + 1e-12, (dt, cell.glucose)
             assert cell.lactate >= 0.0, (dt, cell.lactate)
 
@@ -248,7 +336,7 @@ def test_hypoxic_region_count_does_not_latch():
     vas.update(0.0)                          # dt=0 -> no transfer
     assert vas.hypoxic_regions == 1
 
-    cel.cells[cid].oxygen = ARTERIAL_O2      # recovered
+    cel.cells[cid].oxygen = BLOOD_O2      # recovered
     vas.update(0.0)
     assert vas.hypoxic_regions == 0, "hypoxic_regions latched"
 
@@ -270,6 +358,14 @@ def test_the_calibration_still_matches_the_cellular_module():
     for cell_type in ("normal", "cancer"):
         cid = cel.add_cell(position=[0.0, 0.0, 0.0], cell_type=cell_type)
         cell = cel.cells[cid]
+        # Give the pool headroom first. What is under test is a RATE, and
+        # _update_metabolism clamps the pool at zero, so a cell whose
+        # starting level is below one hour's demand reports its POOL
+        # rather than its rate. Since 2026-12-13 a cell is born at the
+        # capillary level (40 mmHg = 0.084), which is below the 0.15/h
+        # normal demand -- so without this line the measurement returns
+        # 0.084 and the test fails on an artefact of its own fixture.
+        cell.oxygen = 1.0
         o2_before, gluc_before = cell.oxygen, cell.glucose
         cel._update_metabolism(cell, 1.0)          # one hour
         demands[cell_type] = (o2_before - cell.oxygen,
@@ -281,7 +377,7 @@ def test_the_calibration_still_matches_the_cellular_module():
     assert gluc_max == pytest.approx(GLUCOSE_DEMAND_CANCER)
 
     assert cap.permeability_O2 == pytest.approx(
-        o2_max / (ARTERIAL_O2 - O2_DEATH), rel=1e-6
+        o2_max / (BLOOD_O2 - O2_DEATH), rel=1e-6
     )
     assert cap.permeability_glucose == pytest.approx(
         gluc_max / (ARTERIAL_GLUCOSE - GLUCOSE_DEATH), rel=1e-6

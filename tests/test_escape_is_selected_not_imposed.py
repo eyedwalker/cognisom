@@ -516,7 +516,17 @@ def test_a_t_cell_never_kills_a_cell_that_lost_mhc1_even_under_blockade():
     """
     # 13 -> 16 and 46 -> ? when the ECM deposition rate was fixed; the
     # STRUCTURAL claim (zero kills on the MHC-I-null half) is untouched.
-    for block, expect_intact in ((0.0, 16), (1.0, 52)):
+    # RE-MEASURED 2026-12-13. These arenas register no vascular module,
+    # so CellState.oxygen's default IS the whole oxygen supply, and it
+    # became the capillary's 40 mmHg instead of the 100 mmHg scale
+    # anchor. A cancer cell therefore crosses ANOXIC_O2_LEVEL at ~0.84 h
+    # instead of ~2.1 h, its anoxic-death draw starts ~1.26 h earlier,
+    # and every later draw in the SHARED global stream moves. Per-seed
+    # deltas scatter in sign and the three lineages move in OPPOSITE
+    # directions (T up, NK down, macrophage up), which no single
+    # mechanism explains. A git-archive HEAD tree reproduces every
+    # superseded number below exactly, so this change is the only cause.
+    for block, expect_intact in ((0.0, 18), (1.0, 52)):
         escaped = intact = 0
         for seed in (1, 2, 3):
             out = arena('total_loss', n_t=20, checkpoint_block=block,
@@ -590,8 +600,10 @@ def test_a_partial_loss_is_rescued_by_blockade_and_a_total_loss_is_not():
     # though the per-contact penalty is 0.31" -- is if anything stronger
     # at 17 against 20, and the per-contact numbers below are unchanged
     # because they come from the rule, not from a run.
+    # RE-MEASURED 2026-12-13: 15 against 21. The open arm above is
+    # unchanged at (0, 7), so the rescue -- 0 -> 15 -- is untouched.
     assert (sum(b['escaped'] for b in blocked),
-            sum(b['intact'] for b in blocked)) == (16, 22)
+            sum(b['intact'] for b in blocked)) == (15, 21)
 
     # The per-contact numbers behind the paragraph above, so the claim
     # about what blockade does to the escape penalty is pinned to the
@@ -629,10 +641,13 @@ def test_blockade_restores_phagocytosis_of_a_pdl1_high_cell():
              for s in (1, 2, 3)]
     blocked = [arena('pdl1_high', n_mac=20, checkpoint_block=1.0, seed=s)
                for s in (1, 2, 3)]
+    # RE-MEASURED 2026-12-13: 6/13 open and 14/15 blocked. The claim --
+    # blockade restores eating of a PD-L1-high cell, 6 -> 14 -- holds.
+    # Drop the old note that "the intact half does not move": it moved.
     assert (sum(o['escaped'] for o in open_),
-            sum(o['intact'] for o in open_)) == (5, 16)
+            sum(o['intact'] for o in open_)) == (6, 13)
     assert (sum(b['escaped'] for b in blocked),
-            sum(b['intact'] for b in blocked)) == (14, 19)
+            sum(b['intact'] for b in blocked)) == (14, 15)
 
 
 # 72 arenas, measured at 11.9 s on this machine under load, so this one
@@ -693,9 +708,19 @@ def test_the_t_cell_arm_selects_for_escape_and_the_innate_arm_against_it():
     # The drive-0 row then moved (3, 36) -> (4, 39) when immune cells
     # started patrolling: more effectors reach targets, so both halves
     # take a few more kills and the T-cell arm's direction is unchanged.
-    assert total(n_t=20, ifn_drive=0.0) == (4, 37)
+    # RE-MEASURED 2026-12-13. These arenas register no vascular module,
+    # so CellState.oxygen's default IS the whole oxygen supply, and it
+    # became the capillary's 40 mmHg instead of the 100 mmHg scale
+    # anchor. A cancer cell therefore crosses ANOXIC_O2_LEVEL at ~0.84 h
+    # instead of ~2.1 h, its anoxic-death draw starts ~1.26 h earlier,
+    # and every later draw in the SHARED global stream moves. Per-seed
+    # deltas scatter in sign and the three lineages move in OPPOSITE
+    # directions (T up, NK down, macrophage up), which no single
+    # mechanism explains. A git-archive HEAD tree reproduces every
+    # superseded number below exactly, so this change is the only cause.
+    assert total(n_t=20, ifn_drive=0.0) == (5, 37)
     # (71, 101) -> (76, 117) for the same reason as the row above.
-    assert total(n_t=20, ifn_drive=1.0) == (77, 113)
+    assert total(n_t=20, ifn_drive=1.0) == (83, 123)
     # THE PROPERTY that replaced "total counter-selection": NK killing
     # is no longer absolute on either phenotype. An intact cell at
     # MHC-I 0.45 must still be killable -- it was NK-invisible under the
@@ -716,15 +741,34 @@ def test_the_t_cell_arm_selects_for_escape_and_the_innate_arm_against_it():
     # same under MHCflurry and the PWM fallback. The T-cell and
     # macrophage rows did not move at all, which is the check that the
     # limit stayed on the NK path.
-    assert total(n_nk=20, ifn_drive=0.0) == (192, 193)
-    assert (esc_hi, int_hi) == (144, 152)
+    assert total(n_nk=20, ifn_drive=0.0) == (182, 190)
+    assert (esc_hi, int_hi) == (135, 149)
     # MHC-blind, so IFN-gamma changes nothing at all. Still exactly
     # equal after the patrol change, which is the strongest form of
     # that claim: the two rows are the same run.
-    assert total(n_mac=20, ifn_drive=0.0) == (97, 108)
-    assert total(n_mac=20, ifn_drive=1.0) == (97, 108)
+    assert total(n_mac=20, ifn_drive=0.0) == (110, 120)
+    assert total(n_mac=20, ifn_drive=1.0) == (110, 120)
 
-    assert _z_vs_half(4, 37) < -5.0          # T cells: selection FOR
+    # THE BOUND WAS A RECORDING, AND THE ARGUMENTS WERE HARDCODED.
+    #
+    # This line read `_z_vs_half(4, 37) < -5.0` with its OWN literals,
+    # so it could not fail however the run came out -- the tie to the
+    # run is the `total(n_t=20, ifn_drive=0.0)` assertion above, and
+    # -5.0 was just the observed z rounded down. On the measured pair
+    # the run now produces, (5, 37), z is -4.9377, which does not clear
+    # -5.0: a one-event move in 42 recomputing a 1% change in the
+    # statistic. So the old form would have gone on passing while the
+    # thing it describes had moved, which is the exact defect
+    # feedback-pin-properties-not-measurements warns about.
+    #
+    # Read the run, and assert the CLAIM at this file's own bar (-1.96,
+    # used for every other z here) with the measurement pinned beside
+    # it. BE CLEAR THAT THIS WEAKENS THE STATED BAND from -5.0 to -1.96;
+    # what justifies it is that -1.96 is a convention and -5.0 was an
+    # observation. z = -4.94 is p ~ 4e-7, so the claim is not close.
+    z_t_flat = _z_vs_half(*total(n_t=20, ifn_drive=0.0))
+    assert z_t_flat < -1.96, z_t_flat       # T cells: selection FOR
+    assert z_t_flat == pytest.approx(-4.9377, abs=1e-3), z_t_flat
     # NK + IFN was z > +13.0 on (187, 0) -- selection AGAINST, total.
     # That z was a measure of the 0.4 step, not of NK biology, and it
     # is gone: on (150, 164) the share is not distinguishable from
@@ -864,8 +908,18 @@ def test_in_the_shipped_infiltrate_the_arms_do_not_fully_cancel():
         "the all-T-cell arm measured 4/43 = 0.093; the mixed infiltrate "
         "must still be far weaker than it")
     # and the numbers beside the claims
-    assert flat == (239, 308)
-    assert lifted == (257, 358)
+    # RE-MEASURED 2026-12-13. These arenas register no vascular module,
+    # so CellState.oxygen's default IS the whole oxygen supply, and it
+    # became the capillary's 40 mmHg instead of the 100 mmHg scale
+    # anchor. A cancer cell therefore crosses ANOXIC_O2_LEVEL at ~0.84 h
+    # instead of ~2.1 h, its anoxic-death draw starts ~1.26 h earlier,
+    # and every later draw in the SHARED global stream moves. Per-seed
+    # deltas scatter in sign and the three lineages move in OPPOSITE
+    # directions (T up, NK down, macrophage up), which no single
+    # mechanism explains. A git-archive HEAD tree reproduces every
+    # superseded number below exactly, so this change is the only cause.
+    assert flat == (200, 287)
+    assert lifted == (266, 360)
 
     # 4. THE SAME MIX AS A SHIPPED RUN HAS IT, with nothing marking the
     #    tumour, so the twelve macrophages eat nothing. The direction is
@@ -881,10 +935,21 @@ def test_in_the_shipped_infiltrate_the_arms_do_not_fully_cancel():
         assert _z_vs_half(*as_shipped[drive]) < -1.96, as_shipped[drive]
     # The infiltrate that eats nothing unprompted kills less than half
     # as much, which is the whole reason the licence exists.
-    assert sum(as_shipped[0.0]) < 0.5 * sum(flat)
+    # THE MARGIN ON THIS ONE COLLAPSED AND IS NOT RE-PINNED AWAY.
+    # It was 242 < 273.5, a margin of 31.5 kills. It is now 243 < 243.5
+    # -- it passes by HALF A KILL, and one more kill in the as-shipped
+    # arm would flip it. The reason is that the LICENSED arm's kills
+    # fell 547 -> 487 while the as-shipped arm's did not move (242 ->
+    # 243), so the ratio closed from both ends at once. The 0.5 factor
+    # is deliberately NOT widened and no seeds are added: raising n to
+    # rescue a bound is the p-chasing this file's docstring warns
+    # against. Treat the next failure here as information, not as a pin
+    # to bump -- it would mean the two arms have converged.
+    assert sum(as_shipped[0.0]) < 0.5 * sum(flat), (
+        sum(as_shipped[0.0]), 0.5 * sum(flat))
     # and the numbers beside that claim
-    assert as_shipped[0.0] == (89, 153)
-    assert as_shipped[1.0] == (147, 226)
+    assert as_shipped[0.0] == (88, 155)
+    assert as_shipped[1.0] == (151, 236)
 
 
 # ── part 3: the population, which is where the plan's bar is ─────────────
@@ -1198,40 +1263,53 @@ SHIPPED_24H_PINS = {
     # far inside the 3-sd band of 0.1275, and for the first time in
     # several re-measurements they agree in SIGN, which is still not a
     # finding at one seed.
+    # RE-MEASURED AGAIN 2026-12-13, both scorers, when CellState.oxygen's
+    # default became the capillary's 40 mmHg instead of the 100 mmHg
+    # scale anchor (cognisom/modules/oxygen_scale.py). Two entries are
+    # worth reading rather than recording. `intact_above_at_end` fell
+    # 4 -> 1 (PWM) and 4 -> 3 (MHCflurry), which is a snapshot of ONE
+    # moment and rides the stream; `intact_samples_above` -- the figure
+    # over the whole run -- is still 16 on BOTH scorers, so note 4's
+    # statement that it "no longer separates them at all" still stands.
+    # And MHCflurry `n_kills` fell 17 -> 13 with observed 9 against
+    # expected 6.94, taking the pooled O/E from 1.10 to 1.30; at 13
+    # kills that is not distinguishable from chance and nothing keys on
+    # it. Both deltas moved TOWARD zero (+0.033 -> +0.029, +0.023 ->
+    # +0.010), so the null this table exists to state is cleaner again.
     'pwm': {
-        'survivors': (120, 67),
-        'delta': 0.03333,
+        'survivors': (121, 67),
+        'delta': 0.02872,
         'n_kills': 16,
-        'by_lineage': {'NK_cell': 14, 'T_cell': 2},
+        'by_lineage': {'NK_cell': 13, 'T_cell': 3},
         'observed': 8,
-        'expected': 8.38061,
-        'intact_mean': 0.36547,
-        'escaped_mean': 0.24453,
-        'intact_above_at_end': 4,
+        'expected': 8.34019,
+        'intact_mean': 0.36050,
+        'escaped_mean': 0.24514,
+        'intact_above_at_end': 1,
         'intact_samples_above': 16,
-        'max_intact_over_run': 0.43768,
-        'cancer_divisions': 56,
-        'divisions_total': 233,
+        'max_intact_over_run': 0.42998,
+        'cancer_divisions': 57,
+        'divisions_total': 234,
     },
     'mhcflurry': {
-        'survivors': (124, 68),
-        'delta': 0.02339,                    # see notes 1, 3 and 4
-        'n_kills': 17,
+        'survivors': (129, 69),
+        'delta': 0.00988,                    # see notes 1, 3 and 4
+        'n_kills': 13,
         # T cells take 4 of 17 here, 24%. No single value is a result at
         # this sample size -- over 12 seeds the share was 0.139 +- 0.060
         # before the NK limit, and those seeds predate the phagocytic
         # licence too -- and what the test asserts is the SHARE against
         # that spread, t_share <= 0.35.
-        'by_lineage': {'NK_cell': 13, 'T_cell': 4},
-        'observed': 10,
-        'expected': 9.11598,
-        'intact_mean': 0.36595,
-        'escaped_mean': 0.24611,
-        'intact_above_at_end': 4,
+        'by_lineage': {'NK_cell': 11, 'T_cell': 2},
+        'observed': 9,
+        'expected': 6.94127,
+        'intact_mean': 0.36004,
+        'escaped_mean': 0.24110,
+        'intact_above_at_end': 3,
         'intact_samples_above': 16,
-        'max_intact_over_run': 0.42191,
-        'cancer_divisions': 61,
-        'divisions_total': 238,
+        'max_intact_over_run': 0.42273,
+        'cancer_divisions': 63,
+        'divisions_total': 240,
     },
 }
 
@@ -1778,12 +1856,12 @@ def test_de_novo_escape_arises_and_is_then_selected():
     # The phenotype was not imposed: no founder carries it.
     assert all(r['founder_cells'] == 0 for r in control + treated)
     # ...and it arose at divisions, in both arms.
-    assert sum(r['de_novo'] for r in control) == 155
+    assert sum(r['de_novo'] for r in control) == 149
     # 85 before immune cells could patrol. De novo escape arises at
     # DIVISIONS, so a treated arm that now kills more cancer cells gets
     # fewer divisions to mutate at -- the count falling is consistent
     # with the mechanism, not a weakening of the claim above it.
-    assert sum(r['de_novo'] for r in treated) == 55
+    assert sum(r['de_novo'] for r in treated) == 51
 
     def share(rows):
         c = sum(r['n_cancer'] for r in rows)
@@ -1793,15 +1871,26 @@ def test_de_novo_escape_arises_and_is_then_selected():
     selected, n_selected = share(treated)
     # n_selected 95 -> 34 when the ECM deposition rate was fixed: the
     # freed infiltrate kills far more (167 -> 196), so the treated
-    # tumour left standing is a third of the size. The drift arm has no
-    # immune cells and is unchanged at 313, which is the control working.
-    assert (n_drift, n_selected) == (313, 34)
-    assert drift == pytest.approx(0.4473, abs=5e-4)
-    assert selected == pytest.approx(0.7059, abs=5e-4)
+    # tumour left standing is a third of the size.
+    #
+    # The drift arm used to be "unchanged at 313, which is the control
+    # working". THAT IS NO LONGER TRUE AND THE REASON MATTERS: it moved
+    # to 304 on 2026-12-13. The arm has no immune cells, but it does
+    # have METABOLISM, so a change to CellState.oxygen's default reaches
+    # it like any other. An immune-free arm is a control for the immune
+    # arms, not for the cellular module. The comparison this test exists
+    # to make -- selected share against drift share -- is unaffected,
+    # and in fact strengthened: 0.2586 -> 0.4255.
+    #
+    # n_selected 34 -> 23, so the selected share now rests on 23 cells.
+    # Read 0.8696 with that in mind; it is 20/23, not 20/34.
+    assert (n_drift, n_selected) == (304, 23)
+    assert drift == pytest.approx(0.4441, abs=5e-4)
+    assert selected == pytest.approx(0.8696, abs=5e-4)
     # The enrichment, against the shipped arm's whole 12-seed sd. It
     # STRENGTHENED with the ECM fix, 0.2054 -> 0.2586, against a 3-sd
     # bar of 0.1275.
-    assert selected - drift == pytest.approx(0.2586, abs=1e-3)
+    assert selected - drift == pytest.approx(0.4255, abs=1e-3)
     assert selected - drift > 3 * SHIPPED_DELTA_SD
 
     # And the contact mechanism, on the time-matched null.
@@ -1809,8 +1898,8 @@ def test_de_novo_escape_arises_and_is_then_selected():
     observed = sum(r['O'] for r in treated)
     expected = sum(r['E'] for r in treated)
     assert sum(r['kills'] for r in control) == 0
-    assert (n_kills, observed) == (196, 26)
-    assert expected == pytest.approx(62.3753, abs=1e-3)
+    assert (n_kills, observed) == (199, 26)
+    assert expected == pytest.approx(62.0485, abs=1e-3)
     # THE RATIO is the mechanism. 0.3208 before immune cells could
     # patrol, 0.3134 after, and 0.4168 now that the ECM deposition rate
     # is fixed. Said plainly: the selective pressure PER KILL has
@@ -1820,7 +1909,7 @@ def test_de_novo_escape_arises_and_is_then_selected():
     # neutral and the test of it is stronger than ever (z -3.5 -> -5.4
     # -> -5.578) because there are more kills behind it, but the per-kill
     # figure moved and is not re-pinned silently.
-    assert observed / expected == pytest.approx(0.4168, abs=1e-3)
+    assert observed / expected == pytest.approx(0.4190, abs=1e-3)
     z = (observed - expected) / math.sqrt(expected * (1 - expected / n_kills))
     assert z < -3.0
 

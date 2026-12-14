@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 
 from cognisom.core.module_base import SimulationModule
 from cognisom.core.event_bus import EventTypes
+from cognisom.modules.oxygen_scale import (
+    ARTERIAL_O2_LEVEL, CAPILLARY_O2_LEVEL, MMHG_PER_O2_LEVEL)
 from cognisom.engine.py.immune import escape_variation as escape
 from cognisom.engine.py.immune.mhc_loading import MHCLoader, MHCPresentation
 from cognisom.engine.py.molecular.peptidome import (
@@ -74,7 +76,7 @@ def _intrinsic_pdl1_for_oncogenes(oncogenes) -> float:
 #: cell on the step it crossed it -- a level ~2.6x ABOVE the one the paper
 #: found harmless -- which is why the Hypoxia preset lost 83% of its normal
 #: tissue in 12 h.
-ANOXIC_O2_LEVEL = 0.21 * (0.0001 * 713.0) / 100.0
+ANOXIC_O2_LEVEL = ARTERIAL_O2_LEVEL * (0.0001 * 713.0) / 100.0
 #: Glucose below which a cell is starving, mM. Unchanged from the module's
 #: original threshold; unsourced.
 STARVATION_GLUCOSE_MM = 0.5
@@ -331,8 +333,17 @@ class CellState:
     age: float = 0.0
     alive: bool = True
 
-    # Metabolism
-    oxygen: float = 0.21
+    # Metabolism.
+    #
+    # A cell is born holding what its blood supply carries, which is a
+    # CAPILLARY's 40 mmHg -- not the 100 mmHg scale anchor. This default
+    # was 0.21 until 2026-12-13, so every cell in the modules engine
+    # started 2.5x above the wall that feeds it and spent its first
+    # ~0.84 h decaying back down, unable to receive anything meanwhile
+    # (_exchange_with_tissue only transfers while cap.oxygen > cell.oxygen).
+    # It also broke the engine's own stated invariant, that a cell never
+    # exceeds blood level, for the first steps of every run.
+    oxygen: float = CAPILLARY_O2_LEVEL
     glucose: float = 5.0
     atp: float = 1000.0
     lactate: float = 0.0
@@ -357,11 +368,19 @@ class CellState:
     # Whether this cancer cell dies when androgen signalling is withdrawn.
     # Westin 1995 (PMID 7778676; 18 patients, biopsies the day before and
     # 7 days after castration): proliferation fell in 15 tumours, but the
-    # apoptotic index rose in only 6 -- the WHO grade 1-2, p53/Bcl-2/
-    # c-myc-negative ones. A third, then; here a deterministic third of
-    # the cancer cells (cell_id % 3 == 0), inherited clonally, so no random
-    # draw moves the pinned runs. The split is per tumour in the paper
-    # and per cell here: ESTIMATE.
+    # apoptotic index rose in only 6 -- the WHO grade 1-2 ones that were
+    # (abstract, verbatim) "negative for p53, c-myc, and Bcl-2 or
+    # contained only few Bcl-2- or c-myc-positive tumor cells before
+    # therapy". That OR is in the source; this comment used to give only
+    # its first half.
+    #
+    # A third, then; here a deterministic third of the cancer cells
+    # (cell_id % 3 == 0), inherited clonally, so no random draw moves the
+    # pinned runs. The split is per tumour in the paper and per cell here:
+    # ESTIMATE. That label is why the parameter bridge now sets this only
+    # on a POSITIVE blocker finding -- overwriting a declared estimate
+    # with 1.0 on the mere absence of a blocker replaced it with a
+    # certainty nothing supports. See parameter_bridge.py:336.
     ar_dependent: bool = False
 
     # This cell's INTRINSIC AR drive, as a multiplier on its androgen

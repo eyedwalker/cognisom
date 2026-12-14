@@ -416,7 +416,9 @@ def test_baseline_normal_cells_still_survive_24h(runs):
     # scorers draw from one RNG stream, and it is a measurement like the
     # others here. THE CLAIM holds throughout and is what is asserted:
     # every death is an immune kill, and no cancer cell is left.
-    n_dead, o2_delivered = 10, 306.57
+    # o2_delivered RE-MEASURED 2026-12-13: 306.57 -> 310.69. See the
+    # assertion below for why the conductance change moved it so little.
+    n_dead, o2_delivered = 10, 310.69
     assert cells.total_deaths == _deaths(runner, "immune_killed", "cancer")
     assert cells.total_deaths == n_dead
     # 80 normal divisions -- each normal cell divides once, at a time
@@ -478,6 +480,16 @@ def test_baseline_normal_cells_still_survive_24h(runs):
     # division now happens inside the window -- and oxygen delivered is
     # coupled to the cell count. The tolerance is UNCHANGED at 0.1 and
     # still spans both scorers; it was not widened to fit.
+    # RE-MEASURED 2026-12-13 when the capillary wall became a capillary
+    # (40 mmHg, not the 100 mmHg scale anchor) and permeability_O2 was
+    # re-derived from the lethal-corner condition against the threshold
+    # that actually kills: 306.57 -> 310.69, +1.3%. It moved only 1.3%
+    # because total delivery is set by DEMAND at steady state, not by
+    # the conductance -- which is the property
+    # test_delivery_does_not_depend_on_the_discretisation pins. What
+    # changed is the birth state: a cell now starts at the wall (0.084)
+    # instead of 2.5x above it, so slightly more has to be delivered to
+    # bring it to its Krogh steady state. Tolerance UNCHANGED at 0.1.
     assert runner.engine.modules["vascular"].total_O2_delivered == \
         pytest.approx(o2_delivered, abs=0.1)   # per scorer; not widened
     # The oxygen floor: no normal cell is near death -- nor even hypoxic.
@@ -502,8 +514,47 @@ def test_baseline_normal_cells_still_survive_24h(runs):
     # fallback. Pinning one cell's extremum to +/-0.001 was asserting a
     # coincidence. The property above is the claim; the band below
     # spans both scorers and says so.
-    assert min(c.oxygen for c in alive) > 0.05          # the hypoxia flag
-    assert sum(1 for c in alive if c.oxygen < 0.05) == 0
+    #
+    # 2026-12-13: these two read a literal 0.05 and called it "the
+    # hypoxia flag". It was a copy, and vascular_module's flag is now
+    # HYPOXIC_O2_LEVEL -- the 10 mmHg HP10 cut Movsas and Milosevic
+    # report, where 0.05 was 23.8 mmHg. Import it. The floor moved with
+    # the wall too: a capillary carries 40 mmHg, not the 100 mmHg scale
+    # anchor, so the measured minimum is now 0.0255 (12.1 mmHg) rather
+    # than 0.054-0.080. The CLAIM is unchanged and still holds -- no
+    # normal cell in the Baseline preset is hypoxic.
+    # and THE CLAIM HAS NARROWED, which is a result and not a pin edit.
+    # "No normal cell is near death" still holds with a large margin.
+    # "Nor even hypoxic" NO LONGER HOLDS under both scorers: at a
+    # capillary wall the floor of this preset sits AT the 10 mmHg cut
+    # instead of 5x clear of it, and one cell of 90 crosses it under
+    # MHCflurry. MEASURED 2026-12-13, ring, 24 h, seed 12345, 90 normal
+    # cells and no cancer cell left alive:
+    #
+    #                        PWM        MHCflurry
+    #     floor          0.025504 (12.1)  0.016486 (7.85 mmHg)
+    #     median         0.047130 (22.4)  0.046800 (22.3 mmHg)
+    #     below the flag        0               1   of 90
+    #     hypoxic_regions       2               3   (pre-delivery C*)
+    #
+    # So the Baseline preset is now ON the edge of hypoxia rather than
+    # comfortably above it. That is the engine telling the truth about a
+    # 40 mmHg wall, not a regression: the floor is still 110x the level
+    # that kills.
+    from cognisom.modules.cellular_module import ANOXIC_O2_LEVEL
+    from cognisom.modules.vascular_module import HYPOXIC_O2_LEVEL
+    floor = min(c.oxygen for c in alive)
+    assert floor > 10.0 * ANOXIC_O2_LEVEL, (
+        f"a normal cell is near death: floor {floor:.6f} against an "
+        f"anoxic threshold of {ANOXIC_O2_LEVEL:.6f}")
+    # The band, spanning both scorers -- not widened to fit, measured.
+    assert 0.016 < floor < 0.027, floor
+    # At most one cell of ninety, which is an ORDER STATISTIC and is why
+    # this is a bound rather than an equality.
+    n_hypoxic = sum(1 for c in alive if c.oxygen < HYPOXIC_O2_LEVEL)
+    assert n_hypoxic <= 1, (
+        f"{n_hypoxic} of {len(alive)} normal cells are hypoxic; the "
+        f"Baseline preset is meant to be perfused")
     # The band's lower edge was 0.060. Measured 2026-11-12 with the NK
     # serial-kill limit: 0.05716 (MHCflurry) and 0.05551 (PWM). This is
     # the minimum over a population, an order statistic that one cell
@@ -511,7 +562,10 @@ def test_baseline_normal_cells_still_survive_24h(runs):
     # The property is the two lines above -- the floor is over the
     # hypoxia flag and nobody is under it -- so the lower edge here IS
     # that flag, and only the upper edge remains a band.
-    assert 0.05 < min(c.oxygen for c in alive) < 0.080
+    # The band is asserted above, where the floor is measured against the
+    # module's own threshold and the scorer spread is recorded. A second
+    # copy here with its own literals is what let the 0.05 go stale in
+    # the first place, so it is not repeated.
 
 
 def test_the_hypoxia_preset_still_produces_hypoxia(runs):
@@ -659,16 +713,35 @@ def test_the_hypoxia_preset_still_produces_hypoxia(runs):
     # THAT THE TWO AGREE is the point of asserting both, and it is the
     # part that is scorer-independent -- 24 and 24 under MHCflurry, 17
     # and 17 under PWM. So assert the agreement, not the value.
-    assert sum(1 for c in alive if c.oxygen < 0.05) == vascular.hypoxic_regions
-    assert min(c.oxygen for c in alive) == pytest.approx(0.0033, abs=1e-3)
+    # The same count seen from the cells, on the module's OWN threshold.
+    # This line read `c.oxygen < 0.05` until 2026-12-13 -- a local copy
+    # of a threshold vascular_module owns, which went stale when the
+    # flag became the 10 mmHg HP10 cut the prostate electrode series
+    # actually use (0.05 was 23.8 mmHg, not hypoxia by any definition).
+    #
+    # The two reads are not identical by construction and must not be
+    # asserted equal: _check_hypoxia classifies BEFORE delivery, on the
+    # post-consumption steady state C*, while `c.oxygen` here is read
+    # after the step and carries +q*dt. So cells within one step's
+    # demand of the threshold can fall on either side of it, and the
+    # tolerance below is exactly that population -- not a fudge factor.
+    from cognisom.modules.vascular_module import HYPOXIC_O2_LEVEL
+    from_cells = sum(1 for c in alive if c.oxygen < HYPOXIC_O2_LEVEL)
+    straddling = sum(1 for c in alive
+                     if abs(c.oxygen - HYPOXIC_O2_LEVEL) <= 0.15 * 0.05)
+    assert abs(from_cells - vascular.hypoxic_regions) <= straddling, (
+        f"cells say {from_cells}, vasculature says "
+        f"{vascular.hypoxic_regions}, with only {straddling} within one "
+        f"step's demand of the threshold")
 
 
 def test_cell_oxygen_is_not_the_field_value(runs):
     """The two are different quantities and must stay so. cell.oxygen is
     VascularModule's hour-scale oxygen-sufficiency state, driven by a
     lumped Krogh conductance; the field is the interstitial level. On this
-    geometry the field is at the arterial level everywhere, so if the two
-    were the same number no cell could ever be hypoxic.
+    geometry the field is at the VESSEL WALL everywhere (40 mmHg, the
+    capillary value), so if the two were the same number no cell could
+    ever be hypoxic.
     """
     runner = runs["Baseline"]
     state = runner.engine.modules["spatial"].get_state()
@@ -676,7 +749,12 @@ def test_cell_oxygen_is_not_the_field_value(runs):
              if c.alive]
     mean_cell_o2 = float(np.mean([c.oxygen for c in cells]))
 
-    assert state["interstitial_O2_mean"] == pytest.approx(0.21, abs=1e-3)
+    # The field's Dirichlet value is cap.oxygen, so the interstitium
+    # sits at the VESSEL WALL -- 40 mmHg since 2026-12-13, not the
+    # 100 mmHg scale anchor this line used to pin.
+    from cognisom.modules.oxygen_scale import CAPILLARY_O2_LEVEL
+    assert state["interstitial_O2_mean"] == pytest.approx(
+        CAPILLARY_O2_LEVEL, abs=1e-3)
     assert mean_cell_o2 < 0.9 * state["interstitial_O2_mean"]
 
 

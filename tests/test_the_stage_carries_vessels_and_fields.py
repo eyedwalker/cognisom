@@ -227,19 +227,25 @@ def test_an_absurd_lumen_pressure_is_refused_at_the_writer(tmp_path):
 def test_the_writer_does_not_duck_type_an_engine_capillary(tmp_path):
     """The 476x trap, asserted.
 
-    ``Capillary.oxygen`` is in the oxygen FIELD's units (0.21 is an
-    arterial 100 mmHg) and ``bio:vessel:oxygen`` is mmHg. Both are
-    spelled ``oxygen``, and 0.21 mmHg is a legal value -- an essentially
-    collapsed vessel -- so NOTHING downstream could catch it. The only
+    ``Capillary.oxygen`` is in the oxygen FIELD's units (where 0.21 is
+    an arterial 100 mmHg, and a capillary carries 0.084 = 40 mmHg) and
+    ``bio:vessel:oxygen`` is mmHg. Both are spelled ``oxygen``, and
+    0.084 mmHg is a legal value -- an essentially collapsed vessel --
+    so NOTHING downstream could catch it. The only
     defence is that the reference writer does not read a simulator's
     attribute names, and that is what this pins.
     """
     from cognisom.modules.vascular_module import Capillary
+    from cognisom.modules.oxygen_scale import CAPILLARY_O2_LEVEL
 
     cap = Capillary(capillary_id=3, start=np.array([0.0, 0.0, 0.0]),
                     end=np.array([0.0, 600.0, 0.0]))
-    assert cap.oxygen == pytest.approx(0.21), (
-        "precondition: the engine's arterial constant is 0.21 field units")
+    # The precondition, read from the owner rather than copied -- a
+    # local 0.21 here was asserting the SCALE ANCHOR where what the
+    # writer receives is a VESSEL BOUNDARY. They stopped being the same
+    # number on 2026-12-13.
+    assert cap.oxygen == pytest.approx(CAPILLARY_O2_LEVEL), (
+        "precondition: a capillary carries the capillary level, 40 mmHg")
 
     # Refused by SHAPE. Name-based filtering could not work: `oxygen`
     # and `exchange_radius` are spelled the same on both, so the first
@@ -253,20 +259,28 @@ def test_the_engine_adapter_is_what_converts(tmp_path):
     from cognisom.biousd.usd_writer import (
         MMHG_PER_FIELD_UNIT as WRITER_FACTOR, vessels_from_capillaries)
     from cognisom.modules.vascular_module import Capillary
+    from cognisom.modules.oxygen_scale import CAPILLARY_O2_LEVEL
 
     assert WRITER_FACTOR == pytest.approx(MMHG_PER_FIELD_UNIT)
     caps = [Capillary(capillary_id=7, start=np.array([0.0, 0.0, 0.0]),
                       end=np.array([0.0, 600.0, 0.0]))]
     (record,) = vessels_from_capillaries(caps)
     assert record["id"] == 7
-    assert record["oxygen"] == pytest.approx(100.0), (
-        "0.21 field units is an ARTERIAL 100 mmHg, not 0.21 mmHg")
+    # 0.084 field units is a CAPILLARY 40 mmHg, not 0.084 mmHg. The
+    # factor is the thing under test, so assert the product of the two
+    # imported constants rather than a literal that has to be kept in
+    # step with them by hand.
+    assert record["oxygen"] == pytest.approx(
+        CAPILLARY_O2_LEVEL * MMHG_PER_FIELD_UNIT), (
+        "the adapter is no longer converting field units to mmHg")
+    assert record["oxygen"] == pytest.approx(40.0), (
+        "a capillary is no longer 40 mmHg (Tsai 2003, PMID 12843412)")
     assert record["flow"] == pytest.approx(0.5), "flow_rate is already mm/s"
 
     path = str(tmp_path / "converted.usda")
     biousd.write_vessels(path, vessels_from_capillaries(caps))
     (table,) = biousd.read_stage(path).vasculature
-    assert table["bio:vessel:oxygen"] == pytest.approx([100.0])
+    assert table["bio:vessel:oxygen"] == pytest.approx([40.0])
 
 
 # ---------------------------------------------------------------------------

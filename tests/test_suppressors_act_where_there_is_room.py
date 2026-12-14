@@ -340,23 +340,41 @@ def test_a_configuration_with_no_tregs_is_bit_identical_to_before():
     the path this test pins.
 
     Three seeds of a 20-T-cell 6 h arena. The key ABSENT from the
-    config, the key None, and the key 0.0 all give the same 12 kills,
-    the same 57 perforin hits, the same 1,311 contacts and the same
+    config, the key None, and the key 0.0 all give the same 11 kills,
+    the same 58 perforin hits, the same 1,322 contacts and the same
     per-contact kill probability to 12 decimal places -- and so do the
     two no-op forms of the pre-exhaustion key.
 
     The triple was (10, 49, 1249) until immune cells could patrol and
     detection moved ahead of movement, and (12, 57, 1311) until the ECM
     deposition rate was fixed -- it saturated within a day and slowed
-    the infiltrate tenfold, so a freed arena reaches more targets. It is
-    a RECORDING of the arena,
+    the infiltrate tenfold, so a freed arena reaches more targets, and
+    (12, 54, 1321) until a cell was born holding what a CAPILLARY carries
+    (40 mmHg) rather than what an ARTERY does (100 mmHg) -- see the note
+    at the assertion. It is a RECORDING of the arena,
     not the invariant: what this test proves is that the three no-op
     forms agree with each other EXACTLY, which is asserted in the loop
     below and is independent of what the arena happens to total.
     """
     seeds = (1, 2, 3)
     base = _totals(seeds)                                  # key absent
-    assert (base['kills'], base['hits'], base['contacts']) == (12, 54, 1321)
+    #
+    # RE-MEASURED 2026-12-13, when the oxygen scale was split and
+    # CellState.oxygen's default became the capillary's 40 mmHg instead
+    # of the 100 mmHg scale anchor. This arena registers molecular +
+    # cellular + immune and NO vascular module, so nothing replenishes a
+    # cell's oxygen: the default is the whole supply, and a cancer cell
+    # drawing 0.1/h now crosses ANOXIC_O2_LEVEL at 0.84 h instead of
+    # 2.1 h. The per-cell anoxic-death draw therefore starts ~25 steps
+    # earlier and every later draw in the SHARED global stream moves.
+    # Confirmed to be a stream shift, not a mechanism: restoring
+    # cell.oxygen = 0.21 after add_cell reproduces every superseded
+    # number here exactly, per-seed deltas scatter in sign, and a sweep
+    # of ten birth-oxygen values from 0.042 to 0.42 shows no monotone
+    # trend in kills (0.315 -- MORE oxygen than the retired default --
+    # gives more kills than 0.084). The deterministic per-contact kill
+    # probability is bit-identical before and after.
+    assert (base['kills'], base['hits'], base['contacts']) == (11, 58, 1322)
     assert base['treg_mult'] == 1.0
 
     for label, kw in (('treg None', {'treg_fraction': None}),
@@ -489,12 +507,12 @@ def test_the_treg_term_changes_the_outcome_not_only_the_probability():
     seeds = tuple(range(1, 13))
     rows = {f: _totals(seeds, hours=12.0, treg_fraction=f)
             for f in (0.0, 0.3, 0.5, 0.737)}
-    assert rows[0.0]['kills'] == 89
-    assert rows[0.3]['kills'] == 90
-    assert rows[0.5]['kills'] == 49
+    assert rows[0.0]['kills'] == 116
+    assert rows[0.3]['kills'] == 86
+    assert rows[0.5]['kills'] == 67
     assert rows[0.737]['kills'] == 0
     assert [rows[f]['hits'] for f in (0.0, 0.3, 0.5, 0.737)] == [
-        418, 397, 289, 0]
+        461, 387, 312, 0]
     # THE LEVER, stated so it cannot be satisfied by noise. Perforin
     # hits -- the quantity the multiplier acts on directly -- are still
     # monotone down across all four loads, which is the mechanism.
@@ -537,11 +555,11 @@ def test_pre_exhaustion_reaches_a_24_hour_run_where_the_clock_cannot():
     seeds = (1, 2, 3)
     base = [arena(seed=s) for s in seeds]
     assert sum(o['exhausted_contacts'] for o in base) == 0
-    assert sum(o['kills'] for o in base) == 12
+    assert sum(o['kills'] for o in base) == 11
 
     loaded = [arena(seed=s, t_cell_initial_exhaustion=1.0) for s in seeds]
     assert sum(o['clones_exhausted'] for o in loaded) == 600   # 200 x 3
-    assert sum(o['exhausted_contacts'] for o in loaded) == 1335
+    assert sum(o['exhausted_contacts'] for o in loaded) == 1365
     assert sum(o['kills'] for o in loaded) == 0
     assert sum(o['perforin_hits'] for o in loaded) == 4
     assert (float(np.mean([o['mean_p'] for o in loaded]))
@@ -825,10 +843,10 @@ def test_the_outcome_moves_with_each_constant_over_its_bracket():
     for row in rows.values():
         assert row['mean_p'] == pytest.approx(
             unsuppressed * row['treg_mult'], abs=1e-9)
-    assert rows['ratio_low']['hits'] == 44
-    assert rows['default']['hits'] == 52
-    assert rows['ratio_high']['hits'] == 51
-    assert rows['loss_low']['hits'] == 51
+    assert rows['ratio_low']['hits'] == 37
+    assert rows['default']['hits'] == 44
+    assert rows['ratio_high']['hits'] == 44
+    assert rows['loss_low']['hits'] == 45
 
 
 def test_the_quoted_size_of_the_treg_lever_is_the_multiplier_itself():
