@@ -11,11 +11,41 @@ Features:
 - Cell-environment interactions
 """
 
+import logging
+
 import numpy as np
 from typing import Tuple, List, Optional
 from dataclasses import dataclass
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+
+log = logging.getLogger(__name__)
+
+
+def _no_flux_laplacian(field: np.ndarray) -> np.ndarray:
+    """The unscaled 7-point Laplacian with a genuine no-flux boundary.
+
+    ``mode="edge"`` sets each ghost cell equal to the boundary cell it
+    borders, so the difference across every outer face is exactly zero: no
+    material crosses the boundary, and summing the result over the domain
+    telescopes to zero. That is what makes the caller's update conserve
+    mass, as opposed to computing a periodic update with ``np.roll`` and
+    then overwriting the faces, which is what this replaced.
+
+    In the INTERIOR the stencil is the same as
+    ``gpu/diffusion.py::_laplacian_cpu`` -- neighbours minus six times the
+    centre, with no ``dx**2`` -- so the two take the same coefficient. They
+    differ at the boundary on purpose: that one writes zero on all six
+    faces, freezing them, which lets material cross into a boundary whose
+    own value never changes. This one is no-flux, so nothing crosses.
+    """
+    p = np.pad(field, 1, mode="edge")
+    return (
+        p[2:, 1:-1, 1:-1] + p[:-2, 1:-1, 1:-1] +
+        p[1:-1, 2:, 1:-1] + p[1:-1, :-2, 1:-1] +
+        p[1:-1, 1:-1, 2:] + p[1:-1, 1:-1, :-2] -
+        6.0 * p[1:-1, 1:-1, 1:-1]
+    )
 
 
 @dataclass
@@ -67,7 +97,16 @@ class SpatialGrid:
         
         # Cell positions (for tracking)
         self.cell_positions = {}  # cell_id -> (x, y, z)
-        
+
+        # Rate limit for the under-diffusion warning, per grid. Both
+        # reference solvers carry one (``_under_diffused_warned`` in
+        # gpu/diffusion.py, ``_cfl_warned`` in SpatialField) because the
+        # condition is a property of the parameters, not of the step: once
+        # it holds it holds for every call, and the shipped dt=0.01 h is
+        # over the cap, so an unguarded warning would print four lines per
+        # step for the whole run.
+        self._under_diffused_warned = False
+
         print(f"Created spatial grid:")
         print(f"  Size: {config.size} voxels")
         print(f"  Resolution: {config.resolution} μm/voxel")
@@ -106,43 +145,115 @@ class SpatialGrid:
         return all(0 <= v < s for v, s in zip(voxel, self.size))
     
     def diffuse_field(self, field: np.ndarray, D: float, dt: float) -> np.ndarray:
+        """Solve ∂C/∂t = D∇²C by explicit finite difference. ``dt`` is HOURS.
+
+        Two defects lived here. Only the first has an analogue in the
+        product's own solver, and it is worth being exact about that, since
+        an earlier draft of this docstring overstated it:
+
+        The product diffuses through ``SpatialField.update`` in
+        ``cognisom/modules/spatial_module.py`` -- that is what the dashboard
+        builds. ``cognisom/gpu/diffusion.py`` is a GPU stand-in installed
+        over it by ``GPUOrchestrator._patch_spatial``, and only when
+        ``config.use_gpu`` is set and the orchestrator succeeds. Both of
+        those carry a sub-division policy and a comment about having once
+        lacked one; neither says anything about a boundary defect, and
+        ``gpu/diffusion.py::_laplacian_cpu`` in fact still zeroes all six
+        faces -- a frozen boundary, which does not conserve mass either.
+        Defect 2 below was therefore never diagnosed anywhere in this tree.
+
+        Defect 1's analogue is also not identical: the product solver's old
+        code took ONE step at the full requested dt and was UNSTABLE ("a
+        diffusion number of 2.0 against a limit of 1/6", whose oscillation
+        the non-negative clamp turned into 12x mass creation per call). The
+        code here discarded dt instead, and was stable.
+
+        1. An over-limit step was REPLACED by a stable one instead of being
+           SUB-CYCLED, so the field advanced ``dt_stable * 0.5`` seconds no
+           matter what was asked. Measured: ``dt=0.0005`` h and ``dt=24`` h
+           returned BYTE-IDENTICAL arrays, as did every value between. The
+           caller's time step did nothing at all.
+
+        2. The interior was updated with ``np.roll``, which WRAPS -- a
+           periodic boundary -- and the six faces were then OVERWRITTEN with
+           copies of their neighbours, a Neumann boundary applied by
+           assignment. Two incompatible conditions in one function, the
+           second of which does not conserve mass. Measured: a field loaded
+           on the index-0 face lost 83.3% of it in a SINGLE call (1000.0 ->
+           166.67), and an interior blob GREW past its initial mass by the
+           fourth call.
+
+        The no-flux condition now lives in the stencil instead: ``np.pad``
+        with ``mode="edge"`` makes each ghost cell equal its boundary cell,
+        so the gradient across every face is exactly zero and the discrete
+        Laplacian sums to zero over the domain. Mass is then conserved to
+        rounding rather than by overwriting afterwards.
+
+        The CFL policy is deliberately NOT restated here. ``SpatialField``
+        owns it; a second copy is how two solvers drift apart, which is the
+        very thing that left this function wrong while its twin was fixed.
         """
-        Solve diffusion PDE: ∂C/∂t = D∇²C
-        
-        Uses explicit finite difference (3D Laplacian)
-        """
-        # Stability criterion: dt < dx²/(6D)
-        # For D=2000 μm²/s, dx=10 μm: dt_max = 100/(6*2000) = 0.0083 s
-        # Convert dt from hours to seconds
-        dt_seconds = dt * 3600
+        # Imported inside the function, not at module scope: this keeps
+        # `import grid` from pulling in the modules package (and Warp) for
+        # callers that only want the occupancy grid.
+        from cognisom.modules.spatial_module import SpatialField
+
+        dt_seconds = dt * SpatialField.SECONDS_PER_HOUR
+        if D <= 0.0 or dt_seconds <= 0.0:
+            return np.array(field, dtype=float, copy=True)
+
+        # An all-zero field is an exact fixed point of pure diffusion: there
+        # is no source or sink term here, so the loop below would spend up
+        # to MAX_SUBSTEPS Laplacians returning zeros. Both reference solvers
+        # short-circuit this for the same reason, and SpatialField's comment
+        # names the case exactly -- the cytokine field is driven by nobody.
+        # ``cytokines`` and ``growth_factors`` are allocated as zeros here
+        # and neither shipped caller ever secretes into them, so without
+        # this guard half of every step_diffusion is spent diffusing zeros
+        # and warning about having under-diffused them.
+        if not field.any():
+            return np.array(field, dtype=float, copy=True)
+
         dx = self.resolution
-        dt_stable = dx**2 / (6 * D)
-        
-        if dt_seconds > dt_stable:
-            # Use stable time step
-            dt_seconds = dt_stable * 0.5
-        
-        # 3D Laplacian using finite differences
-        laplacian = (
-            np.roll(field, 1, axis=0) + np.roll(field, -1, axis=0) +
-            np.roll(field, 1, axis=1) + np.roll(field, -1, axis=1) +
-            np.roll(field, 1, axis=2) + np.roll(field, -1, axis=2) -
-            6 * field
-        ) / (dx ** 2)
-        
-        # Update field
-        field_new = field + D * laplacian * dt_seconds
-        
-        # Boundary conditions (Neumann - no flux)
-        field_new[0, :, :] = field_new[1, :, :]
-        field_new[-1, :, :] = field_new[-2, :, :]
-        field_new[:, 0, :] = field_new[:, 1, :]
-        field_new[:, -1, :] = field_new[:, -2, :]
-        field_new[:, :, 0] = field_new[:, :, 1]
-        field_new[:, :, -1] = field_new[:, :, -2]
-        
-        return field_new
-    
+        # Dimensionless diffusion number: the stencil below is the UNSCALED
+        # 7-point Laplacian, so dx**2 is divided out here once.
+        diffusion_number = D * dt_seconds / (dx ** 2)
+        max_stable = SpatialField.CFL_LIMIT_3D * SpatialField.CFL_SAFETY
+
+        n_sub = max(1, int(np.ceil(diffusion_number / max_stable)))
+        coeff = diffusion_number / n_sub
+
+        if n_sub > SpatialField.MAX_SUBSTEPS:
+            # Degrade numerically as SpatialField and gpu/diffusion.py do:
+            # run the cap's worth of STABLE sub-steps and under-diffuse,
+            # rather than spreading an over-limit coefficient across capped
+            # sub-steps, which would leave every one of them unstable.
+            #
+            # Warn ONCE per grid, as both of those also do. Whether the cap
+            # binds is fixed by D, dx and dt, so it either never holds or
+            # holds on every call; the shipped dt=0.01 h is over it for
+            # oxygen and glucose both, which is four lines a step for the
+            # length of the run if this is not guarded.
+            if not self._under_diffused_warned:
+                self._under_diffused_warned = True
+                log.warning(
+                    "diffuse_field under-diffused: dt=%.4g h needs %d "
+                    "sub-steps at D=%.4g um^2/s and dx=%.4g um, capped at "
+                    "%d, so this call advances %.2f%% of the requested time. "
+                    "Ask for a smaller dt. (Warned once per grid.)",
+                    dt, n_sub, D, dx, SpatialField.MAX_SUBSTEPS,
+                    100.0 * SpatialField.MAX_SUBSTEPS * max_stable
+                    / diffusion_number,
+                )
+            n_sub = SpatialField.MAX_SUBSTEPS
+            coeff = max_stable
+
+        out = np.array(field, dtype=float, copy=True)
+        for _ in range(n_sub):
+            out += coeff * _no_flux_laplacian(out)
+
+        return out
+
     def step_diffusion(self, dt: float = 0.01):
         """Update all diffusible fields"""
         self.oxygen = self.diffuse_field(self.oxygen, self.config.D_oxygen, dt)

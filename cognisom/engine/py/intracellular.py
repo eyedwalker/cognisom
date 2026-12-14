@@ -287,28 +287,65 @@ class IntracellularModel:
         
         return new_transcripts
     
+    def release_ribosomes(self) -> None:
+        """Free every ribosome, ending one round of translation.
+
+        ``step`` calls this once, before the translation phase, so that the
+        mRNA species in a step compete for ONE pool. A caller driving
+        ``translate`` directly must call it once per step too, or the pool
+        is spent after the first round and translation stops.
+        """
+        for ribosome in self.ribosomes:
+            ribosome.is_translating = False
+            ribosome.current_mrna = None
+            ribosome.progress = 0.0
+
     def translate(self, mrna_name: str, dt: float = 0.01) -> int:
         """
         Translate mRNA to protein
-        
+
         Returns number of new protein molecules created
+
+        The ribosomes this call engages are MARKED, so the next species in
+        the same step sees a smaller pool. They used to be counted and never
+        claimed: ``Ribosome.is_translating`` was read here and set NOWHERE in
+        the file, so every species saw all 100 free ribosomes and the pool
+        was spent once per species rather than once. Measured on the shipped
+        7-gene model: 700 ribosome-slots committed across one step against a
+        pool of 100 -- exactly ``n_species x pool``, so the over-commitment
+        grows without bound as genes are added, and it starts exceeding the
+        pool at about 15 transcripts per species.
+
+        Note that ``self.num_ribosomes = 10000`` (line ~150) is assigned and
+        never read anywhere in the repository; the pool that exists is the
+        100-element list built in ``_initialize_default_genome``. Those two
+        numbers disagree and the unread one carries the "typical mammalian
+        cell" comment. Resolving that needs a SOURCE for the pool size, so
+        it is deliberately left alone here: this change makes the accounting
+        honest at the pool that exists, and changes no count.
         """
         if mrna_name not in self.mrnas:
             return 0
-        
+
         mrna = self.mrnas[mrna_name]
-        
+
         # Check for resources
         if self.metabolites['ATP'] < 200 or self.metabolites['amino_acids'] < 100:
             return 0
-        
+
         # Translation rate depends on mRNA count and ribosome availability
-        available_ribosomes = sum(1 for r in self.ribosomes if not r.is_translating)
-        active_translation = min(mrna.copy_number, available_ribosomes)
-        
+        free = [r for r in self.ribosomes if not r.is_translating]
+        active_translation = min(mrna.copy_number, len(free))
+
+        # Claim them for the rest of this round. Without this the count
+        # above is advisory and the pool is shared by nobody.
+        for ribosome in free[:active_translation]:
+            ribosome.is_translating = True
+            ribosome.current_mrna = mrna_name
+
         rate = mrna.translation_rate * active_translation * dt
         new_proteins = np.random.poisson(rate)
-        
+
         if new_proteins > 0:
             # Consume resources
             self.metabolites['ATP'] -= new_proteins * 200
@@ -402,7 +439,11 @@ class IntracellularModel:
         for gene_name in self.genes.keys():
             self.transcribe(gene_name, dt)
         
-        # 2. Translation (mRNA -> Protein)
+        # 2. Translation (mRNA -> Protein). One round of translation per
+        #    step: free the pool first, then let the species compete for it.
+        #    Without the release the pool stays spent after step one; without
+        #    the claim inside translate() every species sees all of it.
+        self.release_ribosomes()
         for mrna_name in list(self.mrnas.keys()):
             self.translate(mrna_name, dt)
         
