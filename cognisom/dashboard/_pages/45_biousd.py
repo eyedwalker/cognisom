@@ -33,9 +33,20 @@ safe_set_page_config(page_title="Cognisom | Bio-USD",
                      page_icon="\U0001f9ec", layout="wide")
 
 REPO = "https://github.com/eyedwalker/biousd"
-CONCEPT_DOI = "10.5281/zenodo.23603569"
-VERSION_DOI = "10.5281/zenodo.25018466"  # 0.5.0; see CITATION.cff
-INSTALL = f'pip install "git+{REPO}@v{biousd.VERSION}"'
+CONCEPT_DOI = biousd.CONCEPT_DOI
+VERSION_DOI = biousd.ARCHIVED_VERSION_DOI
+
+# ``ARCHIVED_VERSION``, not ``VERSION``. This page publishes instructions
+# a reader runs, and ``biousd.VERSION`` is the DRAFT in this tree: while
+# it read ``@v{biousd.VERSION}`` the live page served
+# ``pip install "git+...@v0.6.0"``, which cannot resolve, because v0.5.0
+# is the newest tag on the mirror. The previous deploy's string worked;
+# bumping the vocabulary to 0.6.0 broke it, on a public page, with every
+# test green -- scripts/live_probe.py captures no ``st.code`` element, so
+# nothing rendering-side can see an install line at all.
+# tests/test_the_pages_do_not_publish_an_unreleased_version.py reads the
+# source instead, which is where the string is decided.
+INSTALL = f'pip install "git+{REPO}@v{biousd.ARCHIVED_VERSION}"'
 
 _EXAMPLES = Path(biousd.__file__).resolve().parent / "examples"
 # Resolved from the PACKAGE, not from __file__. A public page is run by
@@ -315,6 +326,14 @@ st.caption(
     "Python 3.10 or later; it brings `usd-core` with it. Not yet on PyPI, "
     "so install from the tagged release on GitHub."
 )
+if biousd.ARCHIVED_VERSION != biousd.VERSION:
+    st.caption(
+        f"That installs **{biousd.ARCHIVED_VERSION}**, the newest released "
+        f"and archived version, which is what the tag resolves to. The "
+        f"vocabulary in this tree is a draft at **{biousd.VERSION}**: the "
+        f"spec below and the example above are that draft, and it is not "
+        f"released, not archived and not installable yet."
+    )
 
 # ── Write one, read one ──────────────────────────────────────────────
 
@@ -387,7 +406,8 @@ st.markdown(
 
 st.subheader("From PhysiCell")
 st.code(
-    f'pip install "biousd[physicell] @ git+{REPO}@v{biousd.VERSION}"\n'
+    f'pip install "biousd[physicell] @ git+{REPO}'
+    f'@v{biousd.ARCHIVED_VERSION}"\n'
     "biousd-from-physicell output00000001.xml output00000001.usdc "
     "--type 0=normal --type 1=cancer",
     language="bash",
@@ -514,5 +534,6 @@ st.markdown(
 st.markdown(
     f"**Cite:** Bio-USD, DOI [{CONCEPT_DOI}](https://doi.org/{CONCEPT_DOI}) "
     f"(all versions) or [{VERSION_DOI}](https://doi.org/{VERSION_DOI}) "
-    f"(version {biousd.VERSION}). Please cite the version you wrote to."
+    f"(version {biousd.ARCHIVED_VERSION}). Please cite the version you "
+    "wrote to."
 )

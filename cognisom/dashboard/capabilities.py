@@ -29,7 +29,8 @@ from typing import List, Tuple
 # number was a literal in a sentence and nothing compared it to anything.
 # vocabulary.py imports only the standard library, so this costs the page
 # nothing and cannot drag usd-core into it.
-from cognisom.biousd.standard.vocabulary import VERSION as BIOUSD_VERSION
+from cognisom.biousd.standard.vocabulary import (
+    ARCHIVED_VERSION as BIOUSD_ARCHIVED, VERSION as BIOUSD_VERSION)
 
 BUILT = "built"
 PARTIAL = "partial"
@@ -462,10 +463,22 @@ LAYERS: Tuple[Layer, ...] = (
               "Both videos are one run.",
               ("tests/test_the_two_demo_videos_are_one_run.py",
                "tests/test_media_is_actually_served.py")),
+            # Two versions, because they are two facts. This row read
+            # f"Version {BIOUSD_VERSION}, archived with a DOI." -- the
+            # number derived, the ARCHIVAL CLAIM a literal beside it. The
+            # claim was true at 0.5.0 and the 0.6.0 bump made it false
+            # here and on the served audit.html, with
+            # test_no_row_retypes_a_version_this_repo_already_knows green
+            # throughout, because that test pins the NUMBER and this was
+            # never a stale number.
             C("Bio-USD, an open standard for cells in OpenUSD", BUILT,
+              f"Version {BIOUSD_VERSION} in this tree; "
+              f"{BIOUSD_ARCHIVED} is the released version, archived with "
+              f"a DOI."
+              if BIOUSD_ARCHIVED != BIOUSD_VERSION else
               f"Version {BIOUSD_VERSION}, archived with a DOI.",
               ("tests/test_biousd_is_publishable.py",
-               "tests/test_biousd_validators.py")),
+               "tests/test_the_pages_do_not_publish_an_unreleased_version.py")),
             C("Live ray-traced viewer", PARTIAL,
               "Works; the web app does not link to it yet.",
               ("tests/test_the_rtx_streamer_can_open_a_run.py",)),

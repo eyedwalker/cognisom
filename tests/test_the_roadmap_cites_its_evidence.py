@@ -227,15 +227,27 @@ def test_no_row_retypes_a_version_this_repo_already_knows():
     This asserts the live version is the one quoted, which a derived note
     passes for free and a retyped one fails the next time either moves.
     """
-    from cognisom.biousd.standard.vocabulary import VERSION
+    from cognisom.biousd.standard.vocabulary import (
+        ARCHIVED_VERSION, VERSION)
 
     rows = [r for layer in LAYERS for r in layer.rows if "Bio-USD" in r.name]
     assert rows, "the Bio-USD row has gone; this test needs re-pointing"
     for row in rows:
         assert f"Version {VERSION}" in row.note, (
             f"the roadmap says {row.note!r}; Bio-USD is {VERSION}")
-        # And no OTHER version string, which is what a half-done edit
-        # leaves behind.
+        # And no version string this repo does not KNOW, which is what a
+        # half-done edit leaves behind.
+        #
+        # The known set is two values, not one, and that widening is not
+        # a weakening -- it is the fix for what this test could not see.
+        # On 2026-12-14 the row read "Version 0.6.0, archived with a DOI."
+        # and this assertion passed, because 0.6.0 WAS the current
+        # version. The stale thing was the archival claim beside it:
+        # 0.6.0 is a draft with no tag and no Zenodo record. A number
+        # check cannot catch a false sentence about a fresh number.
+        # tests/test_the_pages_do_not_publish_an_unreleased_version.py
+        # pins the claim itself; this still pins the number.
+        known = {VERSION, ARCHIVED_VERSION}
         stale = re.findall(r"\b0\.\d+\.\d+\b", row.note)
-        assert set(stale) <= {VERSION}, (
-            f"the row also quotes {sorted(set(stale) - {VERSION})}")
+        assert set(stale) <= known, (
+            f"the row also quotes {sorted(set(stale) - known)}")
