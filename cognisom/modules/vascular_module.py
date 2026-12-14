@@ -23,6 +23,16 @@ from dataclasses import dataclass
 
 from cognisom.core.module_base import SimulationModule
 from cognisom.core.event_bus import EventTypes
+# The level that actually kills a cell, imported rather than copied: the
+# lethal-corner condition below is DERIVED from it, and a local copy went
+# stale for 48 days when cellular_module retired 0.02 on 2026-10-26.
+from cognisom.modules.cellular_module import ANOXIC_O2_LEVEL
+# The scale and the two levels derived from it live in ONE place, so that
+# an anchor and a vessel boundary can never again be the same literal.
+from cognisom.modules.oxygen_scale import (
+    ARTERIAL_O2_LEVEL, ARTERIAL_PO2_MMHG, CAPILLARY_O2_LEVEL,
+    CAPILLARY_PO2_MMHG, HYPOXIC_O2_LEVEL, HYPOXIC_PO2_MMHG,
+    MMHG_PER_O2_LEVEL, from_mmhg, to_mmhg)
 
 
 # Largest geometry factor krogh_weight will return. The exchange step is
@@ -129,8 +139,8 @@ class Capillary:
     start: np.ndarray
     end: np.ndarray
     
-    # Blood contents
-    oxygen: float = 0.21  # 21% O2 (arterial)
+    # Blood contents. A CAPILLARY, not an artery -- see CAPILLARY_O2_LEVEL.
+    oxygen: float = CAPILLARY_O2_LEVEL  # 40 mmHg (Tsai 2003, PMID 12843412)
     glucose: float = 5.0  # mM
     testosterone: float = 0.0  # nM, FREE (unbound) plasma testosterone
     
@@ -152,7 +162,7 @@ class Capillary:
     # by the lethal-corner condition
     #     permeability = q_max / (C_arterial - C_death)
     # evaluated on this model's own numbers:
-    #   O2       max(0.15, 0.10) / (0.21 - 0.02) = 0.789 /h
+    #   O2       max(0.15, 0.10) / (0.0840 - 0.00015) = 1.789 /h
     #   glucose  max(0.20, 0.50) / (5.00 - 0.50) = 0.111 /h
     #   lactate  0.10 /h / 1.5 mM / weight(11.7um) = 0.034 /h
     # See VascularModule._exchange_with_tissue for the derivation.
@@ -162,7 +172,13 @@ class Capillary:
     # sensitive near 1.0 than it looks (1.0 -> 50 um, 0.9 -> ~29 um,
     # 0.4 -> ~9 um).
     exchange_radius: float = 50.0            # μm (Krogh radius)
-    permeability_O2: float = 0.7894737       # 1/h = 0.15 / 0.19
+    #: DERIVED, no free parameter: q_max / (C_capillary - C_death). Both
+    #: inputs were stale until 2026-12-13 -- it read 0.15/(0.21 - 0.02),
+    #: an ARTERIAL wall and a death threshold cellular_module retired on
+    #: 2026-10-26 (commit 02c2b6e) in favour of ANOXIC_O2_LEVEL, 134x
+    #: lower. Both are now imported or named, so neither can go stale
+    #: again without this line changing with it.
+    permeability_O2: float = 0.15 / (CAPILLARY_O2_LEVEL - ANOXIC_O2_LEVEL)
     permeability_glucose: float = 0.1111111  # 1/h = 0.50 / 4.50
     permeability_lactate: float = 0.0344828  # 1/h, MCT efflux
     
@@ -251,7 +267,13 @@ class VascularModule(SimulationModule):
         # `config` directly made VascularModule() raise
         # AttributeError: 'NoneType' object has no attribute 'get'.
         self.n_capillaries = self.config.get('n_capillaries', 8)
-        self.arterial_O2 = self.config.get('arterial_O2', 0.21)
+        # The ANCHOR (what 'arterial' means on this scale) and the
+        # BOUNDARY (what a capillary actually carries) are separate keys.
+        # Lowering arterial_O2 to model a hypoxic vessel is the mistake
+        # this split exists to prevent: it rescales SpatialModule's
+        # uptake normaliser and the render ramps as a side effect.
+        self.arterial_O2 = self.config.get('arterial_O2', ARTERIAL_O2_LEVEL)
+        self.capillary_O2 = self.config.get('capillary_O2', CAPILLARY_O2_LEVEL)
         self.arterial_glucose = self.config.get('arterial_glucose', 5.0)
         # Free plasma testosterone, the level the capillary wall is held
         # at for the testosterone field: only the unbound steroid crosses
@@ -565,7 +587,7 @@ class VascularModule(SimulationModule):
         # reset no longer discards bookkeeping -- there is none to
         # discard.
         for capillary in self.capillaries.values():
-            capillary.oxygen = self.arterial_O2
+            capillary.oxygen = self.capillary_O2
             capillary.glucose = self.arterial_glucose
             capillary.testosterone = self.arterial_testosterone_nM
         
@@ -591,11 +613,24 @@ class VascularModule(SimulationModule):
         UNITS
         -----
         cell.oxygen / capillary.oxygen are a DIMENSIONLESS normalised O2
-        level on which 0.21 == arterial (the dataclass says so). Mapping
-        0.21 -> an arterial 100 mmHg makes the cellular module's own
-        0.05 hypoxia flag 24 mmHg and its 0.02 death threshold 9.5 mmHg,
-        both physiological, so that is the mapping the code already
-        implies. glucose and lactate are mM. distance is um, dt is hours
+        level on which ARTERIAL_O2_LEVEL = 0.21 means arterial 100 mmHg,
+        i.e. 476.19 mmHg per unit. A capillary is held at
+        CAPILLARY_O2_LEVEL = 0.084 = 40 mmHg, NOT at the anchor.
+
+        This paragraph used to justify the anchor by observing that it
+        "makes the 0.05 hypoxia flag 24 mmHg and the 0.02 death threshold
+        9.5 mmHg, both physiological, so that is the mapping the code
+        already implies". That argument was circular -- the anchor was
+        read off two thresholds that were themselves unsourced -- and
+        both thresholds have since moved: the death threshold to
+        ANOXIC_O2_LEVEL (0.071 mmHg, Papandreou 2005) on 2026-10-26 and
+        the hypoxia flag to HYPOXIC_O2_LEVEL (10 mmHg, the HP10 cut of
+        the prostate electrode series) on 2026-12-13. The anchor stands
+        on its own now: three constants in this engine round-trip to
+        exact physical values only at 476.19 mmHg/unit (see
+        tests/test_the_oxygen_scales_do_not_cross.py).
+
+        glucose and lactate are mM. distance is um, dt is hours
         (division_time_normal = 24.0), so a coefficient multiplying a
         level-difference by dt must be a CONDUCTANCE in 1/h.
 
@@ -662,10 +697,22 @@ class VascularModule(SimulationModule):
         r = Rt, where the weight is exactly 1, must sit exactly at its
         death threshold. So
 
-            permeability = q_max / (C_arterial - C_death)
+            permeability = q_max / (C_blood - C_death)
 
-        O2:      max(0.15, 0.10) / (0.21 - 0.02) = 0.789 /h
-        glucose: max(0.20, 0.50) / (5.00 - 0.50) = 0.111 /h
+        O2:      max(0.15, 0.10) / (0.0840 - 0.00015) = 1.789 /h
+        glucose: max(0.20, 0.50) / (5.00   - 0.50)    = 0.111 /h
+
+        BOTH O2 INPUTS WERE STALE UNTIL 2026-12-13. C_blood was the
+        ARTERIAL anchor, 100 mmHg, at a capillary wall; and C_death was a
+        literal 0.02 that cellular_module retired on 2026-10-26 (commit
+        02c2b6e) for ANOXIC_O2_LEVEL, 134x lower. The two errors pushed
+        the conductance in the same direction, so the corrected value is
+        2.27x the old one, and correcting the wall WITHOUT re-deriving it
+        is what makes a tissue look anaemic: C* = C_blood - q/K shifts
+        down by the whole 0.126 and a quarter of the cells cross their
+        death threshold. Measured, ring, 24 h, seed 11: wall alone took
+        138 alive to 100; wall AND conductance together keep all 138,
+        at a median 28.2 mmHg instead of 69.7.
 
         q_max is the largest per-cell demand in cellular_module
         (_update_metabolism): O2 0.15 /h normal vs 0.10 /h cancer,
@@ -694,11 +741,15 @@ class VascularModule(SimulationModule):
 
         WHAT THIS BUYS, AND WHAT IT DOES NOT
         ------------------------------------
-        The resulting zonation is self-consistent and continuous: at
-        exchange_rate 1.0 a normal cell is normoxic out to 25 um,
-        hypoxic (< 0.05) from 25 to 50 um, and unsupplied beyond 50 um
-        -- where the profile has already reached the death threshold, so
-        the cutoff is physically meaningful rather than a cliff. A
+        The resulting zonation is self-consistent and continuous, and
+        the cutoff at exchange_radius is physically meaningful rather
+        than a cliff BECAUSE the profile reaches the death threshold
+        exactly there -- which is true only while the condition above is
+        derived from the threshold that actually kills. It was not,
+        between 2026-10-26 and 2026-12-13: the corner sat at 9.5 mmHg,
+        134x above ANOXIC_O2_LEVEL, so a cell stepping past 50 um fell
+        from 9.5 mmHg to nothing. That WAS a cliff, and the docstring
+        said it was not. A
         hypoxic core is reachable by GEOMETRY, which is the honest
         mechanism, instead of by a tuned decay length.
 
@@ -879,7 +930,7 @@ class VascularModule(SimulationModule):
         hypoxic_cells = 0
         
         for cell in self.cellular_module.cells.values():
-            if cell.alive and cell.oxygen < 0.05:  # < 5% O2
+            if cell.alive and cell.oxygen < HYPOXIC_O2_LEVEL:  # < 10 mmHg
                 hypoxic_cells += 1
         
         changed = hypoxic_cells != self.hypoxic_regions
@@ -919,8 +970,8 @@ class VascularModule(SimulationModule):
              * self.exchange_rate)
         if K <= 0.0:
             return 0.0
-        O2 = self.arterial_O2 - self.reference_O2_demand / K
-        return float(max(0.0, min(self.arterial_O2, O2)))
+        O2 = self.capillary_O2 - self.reference_O2_demand / K
+        return float(max(0.0, min(self.capillary_O2, O2)))
     
     def get_state(self) -> Dict[str, Any]:
         """Return current vascular state"""

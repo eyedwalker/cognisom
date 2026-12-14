@@ -884,15 +884,35 @@ class TissueSimulationEngine:
             # says so at length -- it is here because the column had
             # consumers and no producer, not because anyone measured it.
             types = self._backend.to_numpy(ca.cell_types[:n_real])
-            # _from_field, because state[:, 0] is the diffusion field's
-            # normalised oxygen (0.21 == arterial 100 mmHg) and the
-            # measured curve is in fractions of an atmosphere. Passing
-            # the field value straight in -- which this did until
-            # 2026-12-08 -- put the 6.2 mmHg half-point at 3.9 mmHg and
-            # so understated hypoxic MHC-I loss. The existing tests did
-            # not catch it because they check that the column is bounded
-            # and rises with oxygen, and a scale error preserves both.
-            state[:, 6] = antigen_presentation.surface_level_from_field(
+            # NOT _from_field. state[:, 0] is THIS engine's oxygen field,
+            # and this engine carries oxygen in FRACTIONS OF AN ATMOSPHERE:
+            # _place_vessels pins every vessel voxel at fc.initial_value
+            # (:355) and the field is filled with the same (:452), so for
+            # oxygen the boundary is CAPILLARY_PO2 = 40/760 = 0.0526 and the
+            # perfused ceiling is ARTERIAL_PO2_MMHG/760 = 0.125 exactly.
+            # MEASURED, pinned-vessel solve: 0.045957-0.052632, i.e.
+            # 34.93-40.00 mmHg. The measured curve is in the same unit, so
+            # NO conversion is correct here.
+            #
+            # This called surface_level_from_field from 2026-12-08 until
+            # 2026-12-13. That change fixed a real scale bug -- in the OTHER
+            # engine. cognisom/modules/ carries oxygen on a normalised level
+            # where 0.21 == arterial 100 mmHg (vascular_module.py:591-600,
+            # and ANOXIC_O2_LEVEL multiplies BY 0.21 because 0.21 is that
+            # engine's anchor), and surface_level_from_field is correct for
+            # THAT field. Applied here it multiplied an already-atmosphere-
+            # fraction value by ATM_PER_FIELD_UNIT = 0.626566, reading this
+            # engine's own 40 mmHg vessel as 25.06 mmHg and so OVERSTATING
+            # hypoxic MHC-I loss -- the mirror image of the bug it removed.
+            #
+            # Neither direction was caught, and the reason is worth keeping:
+            # the half-point sits at 6.2 mmHg and a 40 mmHg vessel holds most
+            # cells far above it, so the live error was only 1.2% at the
+            # default preset and 1.5% at measured tissue packing (worst 5.2%
+            # at 2.5 cells/voxel). The tests check that the column is bounded
+            # and rises with oxygen; a scale error preserves both.
+            # tests/test_the_oxygen_scales_do_not_cross.py pins the unit.
+            state[:, 6] = antigen_presentation.surface_level(
                 state[:, 0], types)
 
             full = self._backend.to_numpy(ca.state)

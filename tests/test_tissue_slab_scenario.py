@@ -37,7 +37,13 @@ from cognisom.modules import tissue_slab as ts
 # vascular_module: the zonation _exchange_with_tissue documents.
 NORMOXIC_LIMIT_UM = 25.0
 LETHAL_CORNER_UM = 50.0
-O2_HYPOXIC = 0.05
+# IMPORTED, not copied: a local 0.05 here meant 23.8 mmHg on this
+# engine's scale and went stale when the flag became the 10 mmHg HP10
+# cut that Movsas and Milosevic actually report. See
+# cognisom/modules/oxygen_scale.py for why one literal cannot serve as
+# both a scale anchor and a physical threshold.
+from cognisom.modules.vascular_module import HYPOXIC_O2_LEVEL as O2_HYPOXIC
+from cognisom.modules.oxygen_scale import CAPILLARY_O2_LEVEL
 O2_DEATH = 0.02
 # The 200 x 200 x 100 um domain, from MorphogenModule.tissue_size and the
 # default SpatialModule grid.
@@ -261,7 +267,17 @@ class TestTheSlabIsPerfused:
             f"{int((o2 <= O2_HYPOXIC).sum())} cells are hypoxic at steady "
             f"state; min {o2.min():.4f}"
         )
-        assert o2.mean() > 0.12, f"slab mean O2 {o2.mean():.4f}"
+        # Expressed against the WALL, not as a bare literal, so it
+        # cannot go stale the way `> 0.12` did: that was 57 mmHg, which
+        # became unsatisfiable the moment a capillary carried its
+        # measured 40 mmHg instead of the 100 mmHg scale anchor. The
+        # claim is "well perfused" -- the mean sits above 60% of blood.
+        # MEASURED 2026-12-13: mean 0.054790 (26.09 mmHg) against a
+        # 0.084 wall, i.e. 65%; min 0.025893 (12.33 mmHg); nobody below
+        # the 10 mmHg flag and nobody below the death threshold.
+        assert o2.mean() > 0.6 * CAPILLARY_O2_LEVEL, (
+            f"slab mean O2 {o2.mean():.4f} against a "
+            f"{CAPILLARY_O2_LEVEL:.4f} wall")
 
     def test_a_short_run_kills_nobody(self):
         """Integration check, on a slab shrunk to keep the suite quick.
@@ -293,7 +309,10 @@ class TestTheSlabIsPerfused:
             f"{vas.hypoxic_regions} hypoxic cells in a perfused slab"
         )
         o2 = np.array([c.oxygen for c in alive])
-        assert o2.min() > O2_HYPOXIC and o2.mean() > 0.12
+        # MEASURED 2026-12-13: min 0.033937 (16.16 mmHg), mean 0.063503
+        # (30.24 mmHg) = 76% of the wall. Same wall-relative form as the
+        # steady-state test above.
+        assert o2.min() > O2_HYPOXIC and o2.mean() > 0.6 * CAPILLARY_O2_LEVEL
 
 
 # ── The three modules agree about where the tissue is ────────────────

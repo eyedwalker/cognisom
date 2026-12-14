@@ -1059,9 +1059,10 @@ def test_a_six_hour_slab_run_is_identical_with_escape_on_and_off():
 
     The ring presets divide no cancer cells in 24 h, so the pinned ring
     identity above is identity on an unentered code path. The slab does
-    divide them: 6 h of Baseline slab, seed 12345, dt 0.05, makes 208
-    divisions of which 12 are a cancer cell's -- 12 draws taken from
-    self._escape_rng_mhc1 at mu = 1.55e-6, expecting 1.9e-5 events.
+    divide them: 6 h of Baseline slab, seed 12345, dt 0.05, makes 64
+    divisions of which 11 are a cancer cell's under the PWM scorer (65
+    and 12 under MHCflurry) -- draws taken from self._escape_rng_mhc1 at
+    mu = 1.55e-6, expecting 1.70e-5 events (1.86e-5 under MHCflurry).
 
     Measured 2026-10-28, escape on and off: 2,241 cells, 85 cancer, 208
     divisions, 6 deaths, mean surface MHC-I 0.354054035 and 0 de novo
@@ -1138,12 +1139,31 @@ def test_a_six_hour_slab_run_is_identical_with_escape_on_and_off():
     # arm's affinities, and there are fewer of them left. Cancer
     # divisions stayed 12, so the expectation below did not move.
     from cognisom.genomics.mhcflurry_binding import is_mhcflurry_available
+    # RE-MEASURED 2026-12-13, PWM LANE ONLY, when CellState.oxygen's
+    # default became the capillary's 40 mmHg instead of the 100 mmHg
+    # scale anchor. The MHCflurry row below is UNCHANGED TO THE DIGIT.
+    #
+    # Read how narrow that is before reading anything into it: seeds 1,
+    # 7, 99, 2024 and 31337 are identical between HEAD and this change
+    # under BOTH scorers, so 11 of 12 seed-by-scorer combinations are
+    # untouched and only the pinned seed 12345 moved, in one lane. There
+    # is no direction to it. This is one borderline decision flipping
+    # and the shared RNG stream diverging after it, not the oxygen scale
+    # pushing the arena: mhc1_hypoxia is MHC1_HYPOXIA_OFF by default so
+    # oxygen never enters mhc1_surface here, and no cell in this run
+    # crosses ANOXIC_O2_LEVEL at all.
     measured = {
         True: (2096, 83, 65, 8, 0, 12, 0.355237414),     # MHCflurry
-        False: (2096, 83, 65, 8, 0, 12, 0.354799857),    # PWM fallback
+        False: (2093, 80, 64, 11, 0, 11, 0.35353573),    # PWM fallback
     }[bool(is_mhcflurry_available())]
     assert out[True][:7] == measured, out[True]
     # The point of this test: the draw WAS reached.
     assert out[True][5] > 0
+    # Taken from `measured`, not a bare literal: the cancer-division
+    # count is the 6th field and it differs by lane now (11 PWM, 12
+    # MHCflurry), so one hardcoded 12 cannot serve both. measured[5]
+    # rather than out[True][5] on purpose -- the run's own value on both
+    # sides would make this tautological, which is the defect this file
+    # is otherwise careful about. rel NOT widened.
     assert ev.expected_events(out[True][5]) == pytest.approx(
-        12 * 1.5497584e-06, rel=0.01)       # 12 cancer divisions
+        measured[5] * 1.5497584e-06, rel=0.01)   # 11 PWM / 12 MHCflurry

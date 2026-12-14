@@ -524,7 +524,27 @@ def test_a_section_run_builds_and_perfuses_without_starving():
     assert vascular.hypoxic_regions == 0, (
         "the section starved where the slab does not; the vessel pitch no "
         "longer reaches its larger in-plane window")
-    assert min(c.oxygen for c in alive) > 0.05, "cells near anoxia"
+    # Against the threshold that actually kills, with a stated margin.
+    # This read `> 0.05` until 2026-12-13, which was a sensible yardstick
+    # only while the death threshold was 0.02: it meant "2.5x clear of
+    # death". cellular_module retired 0.02 on 2026-10-26 for
+    # ANOXIC_O2_LEVEL, 134x lower, and the wall became a capillary's
+    # 40 mmHg on 2026-12-13, so 0.05 is now neither the death threshold
+    # nor a multiple of it -- it is 60% of the wall, and asserting the
+    # minimum stays above it asserts that the section is barely
+    # perfused at all. Measured minimum here: 0.0481 = 22.9 mmHg, which
+    # is 321x the anoxic threshold and above the 10 mmHg hypoxia cut.
+    from cognisom.modules.cellular_module import ANOXIC_O2_LEVEL
+    from cognisom.modules.vascular_module import HYPOXIC_O2_LEVEL
+    floor = min(c.oxygen for c in alive)
+    assert floor > 10.0 * ANOXIC_O2_LEVEL, (
+        f"cells near anoxia: floor {floor:.6f} against a death threshold "
+        f"of {ANOXIC_O2_LEVEL:.6f}")
+    # ... and the stronger claim the line above was really making, which
+    # is consistent with hypoxic_regions == 0: nobody is even hypoxic.
+    assert floor > HYPOXIC_O2_LEVEL, (
+        f"a cell in the section is hypoxic (floor {floor:.6f} < "
+        f"{HYPOXIC_O2_LEVEL:.6f}), so the pitch no longer perfuses it")
 
     positions = np.array([c.position for c in alive])
     covered = np.array([n * spatial.resolution for n in spatial.grid_size])
