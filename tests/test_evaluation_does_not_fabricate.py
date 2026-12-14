@@ -52,7 +52,8 @@ class TestSimulationAccuracyEvaluator:
 
         ev = SimulationEvaluator()
         comp = ev._evaluate_benchmark(
-            {"name": "b", "category": "c", "data_points": [(0.0, 10.0), (1.0, 20.0)]},
+            {"name": "b", "category": "c", "verified": True,
+             "data_points": [(0.0, 10.0), (1.0, 20.0)]},
             engine=None,
             tolerance=20.0,
         )
@@ -81,8 +82,10 @@ class TestSimulationAccuracyEvaluator:
 
         ev = SimulationEvaluator()
         ev._benchmarks = [
-            {"name": "empty", "category": "c", "data_points": []},
-            {"name": "real", "category": "c", "data_points": [(0.0, 1.0)]},
+            {"name": "empty", "category": "c", "verified": True,
+             "data_points": []},
+            {"name": "real", "category": "c", "verified": True,
+             "data_points": [(0.0, 1.0)]},
         ]
 
         report = ev.evaluate_against_benchmarks(engine=None)
@@ -93,12 +96,33 @@ class TestSimulationAccuracyEvaluator:
         assert report.pass_rate == 0.0
 
     def test_an_unsimulated_run_grades_f(self):
+        """A GRADEABLE benchmark with no engine fails; it does not pass.
+
+        This used to read the built-in set, which no longer works and should
+        not: every built-in benchmark cited a fabricated PMID and is now
+        marked ``verified: False``, so the set is SKIPPED rather than graded
+        and the grade is "N/A" -- see
+        tests/test_a_benchmark_without_a_source_is_not_graded.py, which pins
+        that, and ::test_the_grade_is_not_a_letter_when_nothing_was_evaluated
+        for why "F" on nothing evaluated was itself wrong.
+
+        The assertions below are the original ones, unchanged. Only the
+        fixture moved, because the property under test is about the missing
+        SIMULATION, not about the missing citation.
+        """
         from cognisom.eval.simulation_accuracy import SimulationEvaluator
 
-        report = SimulationEvaluator().evaluate_against_benchmarks(engine=None)
+        ev = SimulationEvaluator()
+        ev._benchmarks = [{
+            "name": "gradeable", "category": "c", "verified": True,
+            "data_points": [(0.0, 10.0), (1.0, 20.0)],
+        }]
+        report = ev.evaluate_against_benchmarks(engine=None)
 
         assert report.overall_grade == "F"
         assert report.benchmarks_passed == 0
+        assert report.benchmarks_evaluated == 1, (
+            "the benchmark must be GRADED and fail, not skipped")
 
     def test_no_perturbation_fallback_in_source(self):
         from cognisom.eval.simulation_accuracy import SimulationEvaluator

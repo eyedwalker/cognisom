@@ -136,6 +136,17 @@ class TestSimulationAccuracy:
         """
         from cognisom.eval.simulation_accuracy import SimulationEvaluator
         evaluator = SimulationEvaluator()
+        # A GRADEABLE benchmark, because the built-in set is no longer graded
+        # at all: all nine cited fabricated PMIDs and are now verified=False,
+        # so they are skipped and the grade is "N/A". The property this test
+        # exists for is the missing SIMULATION, so the fixture carries a
+        # source the test itself vouches for and every assertion below is
+        # the original. See tests/test_a_benchmark_without_a_source_is_not
+        # _graded.py for the citation half.
+        evaluator._benchmarks = [{
+            "name": "gradeable", "category": "c", "verified": True,
+            "data_points": [(0.0, 10.0), (1.0, 20.0)],
+        }]
 
         report = evaluator.evaluate_against_benchmarks(engine=None)
 
