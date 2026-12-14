@@ -70,8 +70,23 @@ class AccuracyReport:
             return 0.0
         return self.benchmarks_passed / self.benchmarks_evaluated
 
+    #: What the grade says when nothing was evaluated.
+    #:
+    #: NOT "F". With zero benchmarks evaluated ``pass_rate`` is 0.0 and every
+    #: threshold below falls through to "F", so a report that checked NOTHING
+    #: graded the run as comprehensively failing -- and
+    #: ``_generate_recommendations`` added "Majority of benchmarks failing -
+    #: comprehensive recalibration needed" beside it. That is the same defect
+    #: as the manufactured "A" this file used to produce, pointed the other
+    #: way: a grade asserted on no evidence. It became reachable the moment
+    #: uncited benchmarks started being skipped instead of graded, which is
+    #: now every built-in one.
+    NOT_EVALUATED = "N/A"
+
     @property
     def overall_grade(self) -> str:
+        if self.benchmarks_evaluated == 0:
+            return self.NOT_EVALUATED
         if self.pass_rate >= 0.9:
             return "A"
         elif self.pass_rate >= 0.8:
@@ -131,6 +146,28 @@ class AccuracyReport:
             "category_scores": self.category_scores,
             "recommendations": self.recommendations,
         }
+
+
+#: What a benchmark's ``source`` says when nobody has checked it.
+#:
+#: Eight of the nine built-in benchmarks carried PMIDs 12345678, 23456789,
+#: 34567890, 45678901, 56789012, 67890123, 78901234 and 89012345 -- each the
+#: previous digit string rotated one place, which is what a fabricated
+#: identifier looks like. Three of the eight resolve on PubMed to real but
+#: UNRELATED papers (12345678 is a 1994 population-policy declaration, cited
+#: here as the source of an LNCaP growth curve); five resolve to nothing.
+#:
+#: The fabricated SIMULATED values beside them were removed earlier, and the
+#: comments at ``_run_simulation`` and ``_evaluate_benchmark`` record that.
+#: The citations outlived them, which is the quieter half of the same
+#: problem: a report that refuses to invent a measurement will still grade a
+#: run against nine data series whose provenance does not exist.
+#:
+#: These series are kept because their SHAPES are plausible and a real source
+#: may yet be found for each. They are no longer graded against -- see
+#: ``_evaluate_benchmark``. To restore one, cite it and set
+#: ``"verified": True``.
+UNVERIFIED_SOURCE = "UNVERIFIED -- no citation; this series has no provenance"
 
 
 class SimulationEvaluator:
@@ -318,7 +355,8 @@ class SimulationEvaluator:
             # Tumor growth benchmarks
             {
                 "name": "LNCaP Growth Curve",
-                "source": "PMID:12345678",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "tumor_growth",
                 "metric": "cell_count",
                 "data_points": [
@@ -330,7 +368,8 @@ class SimulationEvaluator:
             },
             {
                 "name": "PC3 Doubling Time",
-                "source": "ATCC",
+                "source": "ATCC (no catalogue record cited)",
+                "verified": False,
                 "category": "tumor_growth",
                 "metric": "doubling_time",
                 "expected_value": 24.0,  # hours
@@ -339,7 +378,8 @@ class SimulationEvaluator:
             },
             {
                 "name": "AR+ Cell Fraction",
-                "source": "PMID:23456789",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "tumor_growth",
                 "metric": "ar_positive_fraction",
                 "data_points": [
@@ -350,7 +390,8 @@ class SimulationEvaluator:
             # Immune response benchmarks
             {
                 "name": "T-cell Infiltration",
-                "source": "PMID:34567890",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "immune",
                 "metric": "tcd8_count",
                 "data_points": [
@@ -360,7 +401,8 @@ class SimulationEvaluator:
             },
             {
                 "name": "Cytokine Dynamics (IL-6)",
-                "source": "PMID:45678901",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "immune",
                 "metric": "il6_concentration",
                 "data_points": [
@@ -371,7 +413,8 @@ class SimulationEvaluator:
             # Drug response benchmarks
             {
                 "name": "Enzalutamide Response",
-                "source": "PMID:56789012",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "drug_response",
                 "metric": "viability",
                 "data_points": [
@@ -384,7 +427,8 @@ class SimulationEvaluator:
             # Metabolic benchmarks
             {
                 "name": "Oxygen Consumption",
-                "source": "PMID:67890123",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "metabolic",
                 "metric": "oxygen_rate",
                 "data_points": [
@@ -394,7 +438,8 @@ class SimulationEvaluator:
             },
             {
                 "name": "Lactate Production",
-                "source": "PMID:78901234",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "metabolic",
                 "metric": "lactate_rate",
                 "data_points": [
@@ -405,7 +450,8 @@ class SimulationEvaluator:
             # Spatial benchmarks
             {
                 "name": "Tumor Spheroid Diameter",
-                "source": "PMID:89012345",
+                "source": UNVERIFIED_SOURCE,
+                "verified": False,
                 "category": "spatial",
                 "metric": "spheroid_diameter",
                 "data_points": [
@@ -429,6 +475,21 @@ class SimulationEvaluator:
             metric_name=benchmark.get("metric", ""),
             tolerance=benchmark.get("tolerance", tolerance),
         )
+
+        # An unverified benchmark is SKIPPED, not graded. Grading against a
+        # series with no provenance produces a number that LOOKS like
+        # validation and is not: the grade reaches workflow/run_manager.py as
+        # run.accuracy_grade and renders on the Researcher page, so the first
+        # real grade this library ever stores would otherwise have been
+        # computed against nine uncited data series. A benchmark loaded from
+        # ``_benchmark_dir`` must say ``"verified": true`` to be graded.
+        if not benchmark.get("verified", False):
+            comparison.notes = (
+                f"not evaluated: source {comparison.benchmark_source!r} is "
+                "not verified")
+            comparison.skipped = True
+            comparison.passed = False
+            return comparison
 
         data_points = benchmark.get("data_points", [])
         if not data_points:
@@ -560,6 +621,16 @@ class SimulationEvaluator:
                     f"High error in '{comp.benchmark_name}' "
                     f"({comp.mean_percent_error:.0f}%) - review {comp.metric_name}"
                 )
+
+        # Nothing was evaluated, so there is nothing to recommend about the
+        # model. The only honest recommendation is about the benchmarks.
+        if report.benchmarks_evaluated == 0:
+            return [
+                f"No benchmark was evaluated ({report.benchmarks_skipped} "
+                "skipped), so this run has not been graded. Every built-in "
+                "benchmark is marked unverified: cite a source and set "
+                '"verified": True to grade against it.'
+            ]
 
         # Overall recommendations
         if report.overall_correlation < 0.7:
