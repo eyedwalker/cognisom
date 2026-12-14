@@ -60,6 +60,53 @@ from cognisom.genomics.protein_change import (             # noqa: E402,F401
     AA3_TO_ONE, PROTEIN_CHANGE, one_letter, parse_missense)
 
 
+#: Genes whose MISSENSE mutation this path reads as blocking
+#: castration-induced apoptosis (Westin 1995, PMID 7778676).
+#:
+#: A STRICT SUBSET of parameter_bridge.CASTRATION_APOPTOSIS_BLOCKERS, and
+#: the two it leaves out are left out on purpose. Westin read Bcl-2 and
+#: c-myc as OVER-EXPRESSION, and a coding variant is no evidence of that:
+#: PatientProfile carries no copy-number and no expression field, and
+#: cell_catalog already discloses "gene amplification ... is not
+#: modelled; only missense mutations cross from the genome". Reading a
+#: BCL2 or MYC point mutation as over-expression would invent the
+#: measurement. Measured consequences of getting this wrong, both real in
+#: this repo: the synthetic prostate demo's MYC p.S99S is SYNONYMOUS yet
+#: carries is_cancer_driver=True (variant_annotator.py:424-428 sets that
+#: on gene-symbol membership alone, with no coding check), so a gate
+#: reading cancer_driver_mutations would declare a tumour
+#: castration-resistant on a silent substitution; and BCL2 is in neither
+#: CANCER_DRIVER_GENES nor the entity library, so it can never match.
+#:
+#: What would reinstate them: a per-gene copy-number or expression field
+#: on PatientProfile, carrying a required `source` the way
+#: cancer_cell_fraction.CopyState already does.
+#: WHY ONLY MISSENSE, and what the truncating case does instead.
+#:
+#: Westin's assay was immunohistochemistry, and p53 IHC detects a
+#: STABILISED protein -- Guedes 2017 (PMID 28446506) validated that assay
+#: in prostate specifically "for Detection of TP53 Missense Mutation".
+#: A nonsense or frameshift TP53 makes little or no protein, so it reads
+#: IHC-NEGATIVE while being functionally dead. Westin's binary would have
+#: scored it with the responders.
+#:
+#: This path does NOT read truncating TP53 as a blocker. Not because the
+#: biology says it is not one -- it probably is (Koebel 2016 PMID
+#: 27840695; Yemelyanova 2011 PMID 21552211 found 0% staining carried a
+#: TP53 mutation in 65% of cases) -- but because no study measures
+#: castration-induced apoptosis in truncating-TP53 human tumours, so the
+#: direction is an inference, not a measurement. A truncating TP53
+#: therefore keeps the labelled population prior.
+#:
+#: That is only safe because the bridge no longer sets 1.0 on the absence
+#: of a blocker. While it did, a truncating TP53 fell through to "every
+#: cancer cell dies of castration" -- the exact inversion. The fix in
+#: parameter_bridge is what makes leaving this undetermined honest rather
+#: than flattering. tests/test_the_patient_genome_reaches_castration_death
+#: pins the truncating case, so this paragraph has a reader.
+PATIENT_CASTRATION_BLOCKER_GENES = frozenset({"TP53"})
+
+
 @dataclass
 class EngineMutation:
     """One missense mutation the engine can present."""
@@ -80,11 +127,47 @@ class PatientEngineInputs:
     #: (gene, protein change, reason) for every coding variant left out.
     skipped: List[Tuple[str, str, str]] = field(default_factory=list)
 
+    def castration_apoptosis_blockers(self) -> List[str]:
+        """This patient's mutations that block castration-induced apoptosis.
+
+        Read off ``mutations`` -- the reference-VALIDATED missense list --
+        and not off ``affected_genes`` or ``cancer_driver_mutations``.
+        Those two are gene-symbol sets that include synonymous and
+        panel-derived calls, so they answer a different question; see
+        ``PATIENT_CASTRATION_BLOCKER_GENES`` for what that costs.
+        """
+        return [m.label for m in self.mutations
+                if (m.gene or "").upper() in PATIENT_CASTRATION_BLOCKER_GENES]
+
     def module_configs(self) -> Dict[str, Dict[str, Any]]:
         """Config fragments for the cellular and immune modules."""
         cellular: Dict[str, Any] = {
             "patient_mutations": [asdict(m) for m in self.mutations],
         }
+        # Whether castration can kill this patient's cancer cells, rather
+        # than a population average standing in for him.
+        #
+        # This is the only place a patient's genome reaches cell DEATH.
+        # The mechanism, its citation and its engine-level behaviour have
+        # all existed and been tested since the bridge was written: what
+        # was missing is that the bridge only ever fires off a stored
+        # SimulationScenario's gene_ids, and no patient flow builds one.
+        # Every patient therefore got the same labelled population prior
+        # (a third of cancer cells AR-dependent) whatever his genome said.
+        #
+        # ONLY the blocked branch is set, for the reason the bridge now
+        # records: finding a blocker is a positive result, not finding one
+        # is the absence of a measurement, and 1.0 is the most flattering
+        # value the parameter can take.
+        #
+        # Deliberately NOT routed through ParameterBridge, though it holds
+        # the same rule: _map_genes_to_params applies GENE_SPECIFIC_PARAM_MAP
+        # in the same function, so handing it this patient's genes would
+        # also switch on six UNSOURCED division times (TP53 8.0 h, MYC
+        # 6.0 h, PTEN 9.0 h, RB1 9.0 h, EGFR 8.0 h, KRAS 7.0 h). The
+        # one-line reuse is a trap; one shared gene SET, two call sites.
+        if self.castration_apoptosis_blockers():
+            cellular["ar_dependent_fraction"] = 0.0
         immune: Dict[str, Any] = {}
         # A cell transformed mid-run joins this patient's tumour; it must
         # not acquire the historical KRAS G12D the patient does not have.
@@ -105,6 +188,7 @@ class PatientEngineInputs:
             "hla_measured": self.hla_measured,
             "hla_method": self.hla_method,
             "mutations": [m.label for m in self.mutations],
+            "castration_apoptosis_blockers": self.castration_apoptosis_blockers(),
             "skipped": [f"{g} {c}: {r}" for g, c, r in self.skipped],
         }
 

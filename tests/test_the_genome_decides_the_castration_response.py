@@ -4,9 +4,13 @@ Two facts in a genome change how a tumour answers castration, and both
 now reach the engine through the parameter bridge:
 
 * Who dies. Westin 1995 (PMID 7778676): the tumours whose apoptotic index
-  rose after castration were all p53/Bcl-2/c-myc-negative; every tumour
-  in which it did not rise carried at least one. A TP53, BCL2 or MYC
-  variant makes a tumour that slows but does not die.
+  rose after castration were "negative for p53, c-myc, and Bcl-2 OR
+  contained only few Bcl-2- or c-myc-positive tumor cells before therapy";
+  all 12 in which it did not rise were immunopositive for at least one.
+  A TP53, BCL2 or MYC variant makes a tumour that slows but does not die.
+  The quote is DISJUNCTIVE and this docstring used to give only its first
+  half. Finding a blocker is a positive result; NOT finding one is not,
+  so only the blocked branch is ever set -- see the test below.
 * Which drug helps. Veldscholte 1990/1992 (PMIDs 2260966, 1540595): on
   the LNCaP receptor (T877A) hydroxyflutamide, nilutamide and
   cyproterone are agonists and bicalutamide is not. Joseph 2013 (PMID
@@ -85,9 +89,21 @@ def test_a_tp53_mutant_tumour_slows_but_does_not_die(store):
     assert cfg["cellular"]["ar_dependent_fraction"] == 0.0
 
 
-def test_a_tumour_without_the_blockers_is_the_responding_kind(store):
+def test_a_genome_without_a_blocker_is_not_a_finding_and_keeps_the_prior(store):
+    """Not finding a blocker is not the same as finding its absence.
+
+    This asserted 1.0 -- every cancer cell killable by androgen
+    withdrawal -- for any genome that merely failed to name TP53, BCL2 or
+    MYC. Nothing sources that, and it was the most flattering value the
+    parameter can take. Two routes reach it on an absence rather than a
+    measurement: Bcl-2 and c-myc are read as OVER-EXPRESSION, which no
+    coding variant evidences, and a TRUNCATING TP53 is IHC-negative, so a
+    functionally dead p53 scored as maximally castration-sensitive.
+    """
     cfg = pb.ParameterBridge(store).resolve_scenario(_scenario(store, genes=("PTEN",)), include_defaults=False)
-    assert cfg["cellular"]["ar_dependent_fraction"] == 1.0
+    assert "ar_dependent_fraction" not in cfg.get("cellular", {}), (
+        "a genome with no blocker must keep the labelled population prior, "
+        "not assert that every cancer cell dies of castration")
 
 
 def test_no_genome_keeps_the_population_prior(store):

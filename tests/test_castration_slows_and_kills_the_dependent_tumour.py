@@ -4,8 +4,11 @@ death for the dependent third, nothing for normal epithelium.
 The anchor is human and verified: Westin et al. 1995 (Am J Pathol
 146:1368, PMID 7778676) biopsied 18 prostatic tumours the day before
 and seven days after castration -- proliferation (Ki-67) fell in 15,
-the apoptotic index rose in 6 (the grade 1-2, p53/Bcl-2/c-myc-negative
-ones), and 3 were unaffected. Page 2006 (PMID 16882745) found benign
+the apoptotic index rose in 6 (the grade 1-2 ones, "negative for p53,
+c-myc, and Bcl-2 or contained only few Bcl-2- or c-myc-positive tumor
+cells before therapy" -- the OR is the abstract's, and this docstring
+used to quote only its first half), and 3 were unaffected. Page 2006
+(PMID 16882745) found benign
 epithelium's proliferation and apoptosis unchanged 28 days in. The
 magnitudes here are estimates and the module says so; the directions,
 the split and the sparing of normal cells are the paper's.

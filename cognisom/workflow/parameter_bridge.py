@@ -337,12 +337,29 @@ GENE_SPECIFIC_PARAM_MAP: Dict[str, Dict[str, Dict[str, Any]]] = {
 #
 # Westin, Stattin, Damber and Bergh 1995 (Am J Pathol 146:1368, PMID
 # 7778676): 18 tumours biopsied before and seven days after castration.
-# The six whose apoptotic index rose were all negative for p53, Bcl-2 and
-# c-myc; every tumour in which it did not rise was positive for at least
-# one. So a tumour carrying any of these is one that slows under
-# castration but does not die of it. A TP53 mutation is read as p53
-# positivity (missense stabilises the protein IHC sees); BCL2 and MYC as
-# their over-expression -- approximations, labelled.
+# The six whose apoptotic index rose were, in the abstract's own words,
+# "negative for p53, c-myc, and Bcl-2 OR contained only few Bcl-2- or
+# c-myc-positive tumor cells before therapy"; all 12 in which it did not
+# rise were "immunopositive for at least one" marker. That sentence is
+# DISJUNCTIVE and this file used to quote only its first half, which
+# turned a matter of staining DEGREE into a binary presence test. The
+# direction is the paper's; the threshold is not -- the same group's 1998
+# follow-up counted tumours positive at under 5% of cells.
+#
+# So a tumour carrying a blocker is one that slows under castration but
+# does not die of it. A TP53 mutation is read as p53 positivity (missense
+# stabilises the protein IHC sees; Guedes 2017, PMID 28446506, validated
+# exactly that assay in prostate). BCL2 and MYC are read as their
+# OVER-EXPRESSION -- which no coding variant evidences, so on the routes
+# that exist those two members are effectively dead: BCL2 is in neither
+# CANCER_DRIVER_GENES nor the entity library.
+#
+# NOT SETTLED, and deliberately left so: the same four authors' larger
+# follow-up (PMID 9484828, n=28) found "immunoreactivity for bcl-2, p53,
+# bax and Fas was not differential according to response". This is a 1995
+# result its own authors did not reproduce. It is wired because the
+# direction is sourced and the magnitudes are labelled estimates; it must
+# not be presented anywhere as settled.
 CASTRATION_APOPTOSIS_BLOCKERS = frozenset({"TP53", "BCL2", "MYC"})
 
 # Receptor variants that turn a named anti-androgen into an AGONIST, so
@@ -657,14 +674,40 @@ class ParameterBridge:
             configs.setdefault("molecular", {}).setdefault("mutation_rate", 0.005)
 
         # Whether castration can kill this tumour's cells (Westin 1995): a
-        # tumour carrying any of the blockers slows but does not die; one
-        # carrying none is the responding kind. Only when the scenario
-        # names genes at all -- a scenario without a genome keeps the
-        # population prior (a third) the cellular module defaults to.
+        # tumour carrying a blocker slows but does not die of it.
+        #
+        # ONLY the blocked branch is set. Finding a blocker is a positive
+        # result; not finding one is not, and the difference is the whole
+        # reason this is one line and not two.
+        #
+        # This used to read `0.0 if blocked else 1.0`, and the else was
+        # the most flattering value in the range: 1.0 marks EVERY cancer
+        # cell ar_dependent (cellular_module.py:1230), i.e. the whole
+        # tumour killable by androgen withdrawal. Nothing sources it.
+        # Westin's responders raised their apoptotic index by about one
+        # percentage point, not to 100%, and the paper classified 6 of 18
+        # TUMOURS -- the per-cell reading is an ESTIMATE that
+        # cellular_module.py:357-365 labels as one. Asserting 1.0 shed
+        # that label and replaced a declared estimate with a certainty.
+        #
+        # Worse, the absence of a blocker is mostly the absence of a
+        # MEASUREMENT. Westin read Bcl-2 and c-myc as OVER-EXPRESSION,
+        # which no coding variant evidences and which PatientProfile has
+        # no field for; BCL2 is not even in CANCER_DRIVER_GENES or the
+        # entity library, so it can never match on any route that exists.
+        # And a TRUNCATING TP53 -- 36% of TP53-mutant tumours in the SU2C
+        # cohort -- is IHC-negative, so it fell through to 1.0: a
+        # functionally dead p53 producing a maximally castration-sensitive
+        # tumour, the exact inversion of the finding.
+        #
+        # So: a blocker speaks, its absence does not, and an unmeasured
+        # tumour keeps the labelled population prior (a third) from
+        # cellular_module.py:549.
         if gene_ids:
             blocked = any((self._store.get_entity(g).symbol or "").upper() in CASTRATION_APOPTOSIS_BLOCKERS
                           for g in gene_ids if isinstance(self._store.get_entity(g), Gene))
-            configs.setdefault("cellular", {})["ar_dependent_fraction"] = 0.0 if blocked else 1.0
+            if blocked:
+                configs.setdefault("cellular", {})["ar_dependent_fraction"] = 0.0
         # If AR pathway genes present, default to AR signaling ODE system
         if has_ar:
             configs.setdefault("ode", {}).setdefault("system", "ar_signaling")

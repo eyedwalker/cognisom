@@ -143,6 +143,16 @@ elif subject.mutation_labels or subject.skipped:
             st.markdown("**Left out, each with its reason**")
             for _g, _ch, _why in subject.skipped:
                 st.caption(f"`{_g} {_ch}` — {_why}")
+        # The one place a genome reaches cell DEATH rather than
+        # presentation, so it is stated in the same expander and both
+        # ways round -- "no blocker found" is an absence of measurement,
+        # not a negative result.
+        if subject.castration_note:
+            st.markdown("**Castration-induced apoptosis**")
+            if subject.castration_blockers:
+                st.warning(subject.castration_note)
+            else:
+                st.info(subject.castration_note)
 
 run_btn = st.button("Run Simulation", type="primary", use_container_width=True)
 
