@@ -47,12 +47,15 @@ skips both registrations.
 import os as _os
 
 from .vocabulary import (  # noqa: F401
-    API_SCHEMA, CARRIER, CELL_PHASES, CELL_PRIMVARS, CELL_TYPES, CURIE_PREFIXES,
+    API_SCHEMA, CARRIER, CELL_CURIE_PREFIXES, CELL_PHASES, CELL_PRIMVARS,
+    CELL_TYPES, CORE_LAYER_DATA, CURIE_PREFIXES, CZI_TISSUE_TYPES,
     FIELD_API_SCHEMA, FIELD_ATTRS, FIELD_CARRIER, FIELD_UNITS, LAYER_DATA,
-    LIBRARY_NAME, METERS_PER_UNIT, REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS,
-    REQUIRED_VESSEL_PRIMVARS, VALIDATOR_CODES, VERSION, VESSEL_API_SCHEMA,
-    VESSEL_CARRIER, VESSEL_PRIMVARS, VESSEL_TYPES, Attr, Primvar, iri_for,
-    is_curie, render_spec_markdown)
+    LIBRARY_NAME, METERS_PER_UNIT, ONTOLOGY_PREFIXES, REQUIRED_FIELD_ATTRS,
+    REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS, SAMPLE_KEYS,
+    SAMPLE_KEYS_BY_NAME, SAMPLE_NAMESPACE, TISSUE_TYPES, VALIDATOR_CODES,
+    VERSION, VESSEL_API_SCHEMA, VESSEL_CARRIER, VESSEL_PRIMVARS, VESSEL_TYPES,
+    Attr, Primvar, SampleKey, iri_for, is_curie, render_spec_markdown,
+    sample_problem, term_prefix)
 
 # The submodules are imported here, eagerly, and the public functions bound
 # AFTER them on purpose. Importing a submodule sets an attribute of the
@@ -71,6 +74,7 @@ from . import check as _check_module                # noqa: E402
 write_cells = _write_module.write_cells
 write_vessels = _write_module.write_vessels
 write_field = _write_module.write_field
+sample_layer_data = _write_module.sample_layer_data
 read_cells = _read_module.read_cells
 read_vessels = _read_module.read_vasculature
 read_field = _read_module.read_field
@@ -114,4 +118,10 @@ __all__ = [
     "write_vessels", "write_field", "read_vessels", "read_field",
     "apply_vessel_api", "apply_field_api",
     "register_validators", "advertise_validators", "check_file",
+    # 0.6.0 descriptive metadata
+    "SAMPLE_KEYS", "SAMPLE_KEYS_BY_NAME", "SAMPLE_NAMESPACE", "SampleKey",
+    "TISSUE_TYPES", "CZI_TISSUE_TYPES", "CORE_LAYER_DATA",
+    "ONTOLOGY_PREFIXES", "CELL_CURIE_PREFIXES", "sample_problem",
+    "sample_layer_data",
+    "term_prefix",
 ]

@@ -63,7 +63,8 @@ from .vocabulary import (
     VESSEL_API_SCHEMA, VESSEL_CARRIER_PRIM_TYPE,
     FIELD_ATTRS_BY_NAME, FIELD_UNITS, METERS_PER_UNIT, PRIMVARS_BY_NAME,
     REQUIRED_FIELD_ATTRS, REQUIRED_PRIMVARS, REQUIRED_VESSEL_PRIMVARS,
-    VALIDATOR_CODES, VERSION, VESSEL_PRIMVARS_BY_NAME, is_curie)
+    SAMPLE_KEYS_BY_NAME, SAMPLE_NAMESPACE, VALIDATOR_CODES, VERSION,
+    VESSEL_PRIMVARS_BY_NAME, is_curie, sample_problem)
 
 
 @dataclass
@@ -158,6 +159,30 @@ def check_stage(info: StageInfo) -> List[Issue]:
         out.append(_warning("layer.colourRange",
                             "bio:colourBy is set without bio:colourMin/Max; a legend "
                             "cannot be drawn"))
+    out.extend(check_sample(info))
+    return out
+
+
+def check_sample(info: StageInfo) -> List[Issue]:
+    """The descriptive keys, when present. Absence is never reported.
+
+    A stage that says nothing about its provenance is conforming, so
+    there is no warning for a missing key -- which also means adding
+    this check cannot change the verdict on any file written before
+    0.6.0. A key that IS present and malformed is an error: the value
+    would be read as a citation.
+    """
+    out: List[Issue] = []
+    for name in sorted(k for k in info.layer_data
+                       if str(k).startswith(SAMPLE_NAMESPACE)):
+        if name not in SAMPLE_KEYS_BY_NAME:
+            out.append(_warning("layer.sampleKey",
+                                f"{name} is not a Bio-USD descriptive key; a "
+                                f"consumer will ignore it"))
+            continue
+        problem = sample_problem(name, info.layer_data[name])
+        if problem is not None:
+            out.append(_error("layer.sample", problem))
     return out
 
 

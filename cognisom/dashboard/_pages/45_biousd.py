@@ -249,6 +249,35 @@ st.markdown(
     "is a measurement, not a gap: a cell without the variant cannot "
     "display the neoantigen."
 )
+# The key count and the one token we added are derived; the release
+# number is typed, on the same rule as the paragraphs above.
+_n_sample = len(biousd.vocabulary.SAMPLE_KEYS)
+_ours = sorted(set(biousd.vocabulary.TISSUE_TYPES)
+               - set(biousd.vocabulary.CZI_TISSUE_TYPES))
+st.markdown(
+    f"**0.6.0** adds the other half of the question: not what is in the "
+    f"file, but what it is a sample **of**. {_n_sample} optional keys "
+    "name the organism, tissue, disease, developmental stage, assay and "
+    "kind of sample, as ontology terms rather than free text — the "
+    "required fields of the Chan Zuckerberg Initiative's "
+    "[cross-modality schema]"
+    "(https://github.com/chanzuckerberg/data-guidance/blob/main/standards/"
+    "cross-modality/1.0.0/schema.md), in the same ontologies, so a stage "
+    "is describable in the vocabulary their federated data service "
+    "indexes on without a translation table. A file that knows none of "
+    "this stays silent and stays conforming; a file that answers wrongly "
+    "is refused at the writer."
+)
+st.markdown(
+    f"One value is ours and not theirs: `{_ours[0]}`. That schema's "
+    "closed set is `tissue`, `organoid` and `cell culture`, and a "
+    "simulation is none of them — so a stage carrying ours is not "
+    "submittable there until the term exists upstream. It is in the "
+    "vocabulary anyway, because without it a predicted tissue cannot be "
+    "told from a measured one, and that is the confusion this whole "
+    "convention exists to prevent. Every scene Cognisom writes now says "
+    f"`{_ours[0]}`, and no caller can overrule it."
+)
 st.caption(
     "It is the format Cognisom writes its simulations in: the ray-traced "
     "video on the [roadmap page](/?page=roadmap) was rendered from one."

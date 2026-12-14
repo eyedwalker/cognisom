@@ -1,6 +1,6 @@
 #usda 1.0
 (
-    "Bio-USD 0.5.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
+    "Bio-USD 0.6.0: codeless applied API schema. GENERATED from vocabulary.py by biousd.api_schema.render_schema_usda; do not edit."
     subLayers = [
         @usd/schema.usda@
     ]
@@ -18,7 +18,7 @@ over "GLOBAL" (
 
 class "BioCellAPI" (
     inherits = </APISchemaBase>
-    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.5.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
+    doc = """A population of biological cells carried by a PointInstancer (Bio-USD 0.6.0). Each instance is one cell, and the properties declared here are the convention's per-cell primvars, one value per instance (interpolation 'varying'). Required for conformance: primvars:bio:cell:id, primvars:bio:cell:type. The convention also requires stage metersPerUnit = 1e-06 and a 'bio:version' entry in the root layer's customLayerData; a schema cannot express those, so the biousd validator still checks them. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["PointInstancer"]
@@ -79,7 +79,7 @@ class "BioCellAPI" (
 
 class "BioVesselAPI" (
     inherits = </APISchemaBase>
-    doc = """A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.5.0). `points` and `curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER in micrometres; the properties here are per-vessel, interpolation 'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for conformance: primvars:bio:vessel:id, primvars:bio:vessel:type. Generated from vocabulary.py; do not edit."""
+    doc = """A vasculature carrier: a BasisCurves whose curves are vessel centrelines (Bio-USD 0.6.0). `points` and `curveVertexCounts` carry the paths and `widths` the LUMEN DIAMETER in micrometres; the properties here are per-vessel, interpolation 'uniform' -- ONE VALUE PER CURVE, not per vertex. Required for conformance: primvars:bio:vessel:id, primvars:bio:vessel:type. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["BasisCurves"]
@@ -115,7 +115,7 @@ class "BioVesselAPI" (
 
 class "BioFieldAPI" (
     inherits = </APISchemaBase>
-    doc = """A sampled scalar field (Bio-USD 0.5.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values. `bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and `bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and not a renderable volume; a consumer that wants to render it resamples it. Required for conformance: bio:field:name, bio:field:units, bio:field:gridSize, bio:field:origin, bio:field:spacing, bio:field:values. Generated from vocabulary.py; do not edit."""
+    doc = """A sampled scalar field (Bio-USD 0.6.0): a Scope carrying a regular grid as attributes -- its units, size, placement and values. `bio:field:values` is X FASTEST, index = i + nx*(j + ny*k), and `bio:field:origin` is the CENTRE of voxel (0,0,0). This is DATA and not a renderable volume; a consumer that wants to render it resamples it. Required for conformance: bio:field:name, bio:field:units, bio:field:gridSize, bio:field:origin, bio:field:spacing, bio:field:values. Generated from vocabulary.py; do not edit."""
     customData = {
         token apiSchemaType = "singleApply"
         token[] apiSchemaCanOnlyApplyTo = ["Scope"]

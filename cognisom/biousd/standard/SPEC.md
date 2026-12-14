@@ -1,4 +1,4 @@
-# Bio-USD 0.5.0 — specification
+# Bio-USD 0.6.0 — specification
 
 Bio-USD is a convention for carrying a population of biological cells in an OpenUSD stage. It adds no prim types: cells are instances of a `UsdGeom.PointInstancer`, and their biology is a set of `varying` primvars on that instancer, one value per instance. Any OpenUSD tool draws it unmodified; an ontology-aware tool can join it to other data through the Cell Ontology term each cell may carry. Since 0.2.0 an optional codeless API schema, `BioCellAPI`, declares those primvars to tools that load its plugin; a file is conforming with or without it.
 
@@ -16,6 +16,40 @@ This file is generated from `vocabulary.py`. Edit that, not this.
 | `bio:colourBy` | Name of the per-cell field driving displayColor, if one is. |
 | `bio:colourMin` | Lower end of the colour ramp, in that field's units. |
 | `bio:colourMax` | Upper end of the colour ramp, in that field's units. |
+
+It may also carry the descriptive keys of the next section. No other `bio:`-prefixed key is defined; a consumer should ignore one it does not know rather than fail on it.
+
+## Descriptive metadata (0.6.0)
+
+What the population is a sample **of**, as opposed to what it contains. Every key is optional and sits in the root layer's `customLayerData`: a stage that asserts nothing about its provenance is conforming, because a writer that does not know the answer must be able to stay silent instead of guessing, and a guessed anatomy term is a citation that will be believed. When a key IS present it must hold a CURIE from the ontologies listed for it, or the token given; an empty value is an error rather than a shrug, because omitting the key already says that.
+
+The keys are the REQUIRED fields of the Chan Zuckerberg Initiative's [cross-modality schema 1.0.0](https://github.com/chanzuckerberg/data-guidance/blob/main/standards/cross-modality/1.0.0/schema.md) (status: Approved), so a Bio-USD stage can be described in the vocabulary their federated data service indexes on without a translation table. That schema pairs each term id with a human-readable label it annotates itself; Bio-USD carries only the term, because a label is derivable from its CURIE and a derivable value stored twice is one that goes stale beside a fresh one.
+
+| key | value | ontologies | cross-modality 1.0.0 |
+|---|---|---|---|
+| `bio:sample:organismTerm` | CURIE | `NCBITaxon` | `organism_ontology_term_id` |
+| `bio:sample:tissueTerm` | CURIE | `UBERON` | `tissue_ontology_term_id` |
+| `bio:sample:tissueType` | `tissue`, `organoid`, `cell culture`, `in silico` | — | `tissue_type` |
+| `bio:sample:diseaseTerm` | CURIE | `MONDO`, `PATO` | `disease_ontology_term_id` |
+| `bio:sample:developmentStageTerm` | CURIE | `HsapDv`, `MmusDv`, `ZFS`, `WBls`, `FBdv` | `development_stage_ontology_term_id` |
+| `bio:sample:assayTerm` | CURIE | `EFO` | `assay_ontology_term_id` |
+
+`bio:sample:tissueType` is the one place Bio-USD departs from that schema. Its closed set there is `tissue`, `organoid`, `cell culture`, and none of those describes a simulated population. `in silico` is this vocabulary's own value: a stage carrying it is **not** submittable as cross-modality-conforming until that schema gains the term. It exists anyway because the alternative is worse — with no such value a simulated population is indistinguishable from an unannotated measured one, and a prediction that cannot be told from a measurement is the failure this convention exists to prevent.
+
+Where each ontology resolves:
+
+| prefix | resolves at |
+|---|---|
+| `EFO` | `http://www.ebi.ac.uk/efo/EFO_` |
+| `FBdv` | `http://purl.obolibrary.org/obo/FBdv_` |
+| `HsapDv` | `http://purl.obolibrary.org/obo/HsapDv_` |
+| `MONDO` | `http://purl.obolibrary.org/obo/MONDO_` |
+| `MmusDv` | `http://purl.obolibrary.org/obo/MmusDv_` |
+| `NCBITaxon` | `http://purl.obolibrary.org/obo/NCBITaxon_` |
+| `PATO` | `http://purl.obolibrary.org/obo/PATO_` |
+| `UBERON` | `http://purl.obolibrary.org/obo/UBERON_` |
+| `WBls` | `http://purl.obolibrary.org/obo/WBls_` |
+| `ZFS` | `http://purl.obolibrary.org/obo/ZFS_` |
 
 ## Carrier
 
@@ -133,6 +167,8 @@ A stage conforms when it opens, declares the stage metadata above, holds at leas
 | `stage.upAxis` | error | `upAxis` is not `Y` or `Z`. |
 | `layer.version` | error / warning | Error: `customLayerData` has no `bio:version`. Warning: it names a different major version than this validator. |
 | `layer.colourRange` | warning | `bio:colourBy` is set without `bio:colourMin`/`Max`. |
+| `layer.sample` | error | A `bio:sample:*` value is empty, is not a CURIE from that key's ontology, or is a token outside its set. |
+| `layer.sampleKey` | warning | A `bio:sample:*` key is not in the vocabulary (a typo, or a private extension). |
 | `carrier.none` | error | No PointInstancer is a cell population. |
 | `carrier.protoIndices` | error | `protoIndices` has a different length than `positions`. |
 | `carrier.prototypes` | error | A `protoIndex` is outside the prototypes relationship. |
