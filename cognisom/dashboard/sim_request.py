@@ -107,6 +107,16 @@ class RunSubject:
     hla_measured: bool = False
     #: (gene, change, reason) for each coding variant that cannot cross.
     skipped: List[tuple] = field(default_factory=list)
+    #: Mutation labels that make this tumour the kind which slows under
+    #: castration but does not die of it (Westin 1995). Empty does NOT
+    #: mean "responds": see ``castration_note``.
+    castration_blockers: List[str] = field(default_factory=list)
+    #: What the genome settled about castration-induced apoptosis, in one
+    #: sentence, or "" when the patient path was not taken. Always says
+    #: which of the two it is -- a measured blocker, or an unmeasured
+    #: tumour on the population prior -- because the difference is the
+    #: whole point and an empty list reads like a negative result.
+    castration_note: str = ""
 
 
 def patient_from_session(session: Optional[Mapping[str, Any]]) -> Optional[Any]:
@@ -189,6 +199,37 @@ def describe_subject(patient: Optional[Any]) -> RunSubject:
             "does not match the reference). Each is listed with its reason."
         )
 
+    # What this patient's genome settles about castration-induced
+    # apoptosis. Stated either way, because "no blocker found" is the
+    # absence of a measurement and not a negative result: Westin read
+    # Bcl-2 and c-myc as over-expression, which no coding variant
+    # evidences, and a truncating TP53 is IHC-negative. The engine keeps
+    # its labelled population prior in that case, and the page has to say
+    # so rather than let silence imply the tumour responds.
+    blockers = inputs.castration_apoptosis_blockers()
+    if blockers:
+        castration_note = (
+            f"Castration will slow this tumour but not kill its cells: "
+            f"{', '.join(blockers)} blocks androgen-withdrawal apoptosis "
+            f"(Westin 1995, PMID 7778676)."
+        )
+        caveats.append(
+            "The castration response is read from a TP53 missense call via "
+            "p53 immunostaining as a proxy (Guedes 2017, PMID 28446506). "
+            "Westin's own 1998 follow-up (PMID 9484828, n=28) did not "
+            "reproduce the marker association, so the direction is sourced "
+            "but not settled."
+        )
+    else:
+        castration_note = (
+            "No castration-apoptosis blocker found, which is not the same "
+            "as finding none: amplification and over-expression do not "
+            "cross from a genome, and a truncating TP53 reads negative on "
+            "the immunostaining proxy. This run keeps the population prior "
+            "(a third of cancer cells androgen-dependent), labelled an "
+            "estimate."
+        )
+
     # Disclosures the profile carries about its own provenance -- biopsy
     # site, prior treatment, genome build. These cannot be derived from
     # the callset, so they are declared where the cohort is declared
@@ -209,6 +250,8 @@ def describe_subject(patient: Optional[Any]) -> RunSubject:
         hla_alleles=alleles,
         hla_measured=bool(inputs.hla_measured),
         skipped=list(inputs.skipped),
+        castration_blockers=list(blockers),
+        castration_note=castration_note,
     )
 
 

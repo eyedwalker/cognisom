@@ -306,13 +306,24 @@ def build_catalog() -> List[CellEntry]:
         parameters=[
             division(cellular.division_time_cancer, "46 days"),
             anoxia,
+            # This page builds CellularModule({}) with no patient (line
+            # 178), so the fraction shown here is ALWAYS the population
+            # prior, never a given patient's. Said outright: the figure
+            # read as a property of cancer cells in general, and a
+            # patient's own genome can now replace it.
             Parameter("Extra death when androgen is withdrawn",
                       f"{cellular.androgen_withdrawal_death_per_hour:g} "
                       f"per hour, in {cellular.ar_dependent_fraction:.0%} "
-                      "of cells",
+                      "of cells by default",
                       "estimate",
                       "Direction from Westin 1995 (PMID 7778676); the "
-                      "magnitudes are estimates."),
+                      "magnitudes are estimates. The fraction is a "
+                      "POPULATION PRIOR: Westin classified 6 of 18 "
+                      "tumours, and applying that per cell is the "
+                      "estimate. A patient carrying a TP53 missense "
+                      "mutation drops it to 0% for his own run -- that "
+                      "tumour slows under castration but does not die "
+                      "of it."),
         ],
         missing=[
             "The size is from circulating tumour cells; no one has "
