@@ -172,7 +172,8 @@ def _find_launcher() -> str:
 
 
 def _render(stage_rel: str, width: int, height: int, settle: int,
-            subframes: int, fps: int, every: int) -> str:
+            subframes: int, fps: int, every: int,
+            gpu_label: str = "unrecorded") -> str:
     """Open the stage, step the timeline, write PNGs, encode an mp4."""
     stage = pathlib.Path("/out") / stage_rel
     if not stage.exists():
@@ -245,7 +246,14 @@ def _render(stage_rel: str, width: int, height: int, settle: int,
             f"this -- Kit exits 0 on a stage it never drew. See {log}.")
 
     mp4 = run_dir / "rtx_demo.mp4"
-    sh(f"ffmpeg -y -framerate {fps} -i {frames}/frame_%05d.png "
+    # A stride renders 1/every of the frames, so encoding them at the
+    # full rate plays the run back `every` times too fast. The capture
+    # script states the requirement -- "1681 frames at 60 fps and 85
+    # frames at 3 fps are both 28 seconds" -- and nothing was dividing
+    # by it, so a stride silently changed the duration of the artifact
+    # rather than just its cost. Floor at 1: ffmpeg rejects 0.
+    encode_fps = max(1, round(fps / max(1, every)))
+    sh(f"ffmpeg -y -framerate {encode_fps} -i {frames}/frame_%05d.png "
        f"-c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p "
        f"-movflags +faststart {mp4}", timeout=3600)
     size_mb = mp4.stat().st_size / 1e6 if mp4.exists() else 0.0
@@ -253,14 +261,16 @@ def _render(stage_rel: str, width: int, height: int, settle: int,
     (run_dir / "render.json").write_text(
         '{\n'
         f'  "stage": "{stage_rel}",\n'
-        f'  "gpu_requested": "see function",\n'
+        f'  "gpu_requested": "{gpu_label}",\n'
         f'  "frames": {n},\n'
+        f'  "capture_every": {every},\n'
         f'  "render_minutes": {render_s/60:.2f},\n'
         f'  "frames_per_second_rendered": {n/max(1e-6, render_s):.3f},\n'
         f'  "width": {width}, "height": {height},\n'
         f'  "capture_settle_updates": {settle},\n'
         f'  "capture_subframes": {subframes},\n'
-        f'  "encoded_fps": {fps}, "mp4_mb": {size_mb:.2f}\n'
+        f'  "requested_fps": {fps},\n'
+        f'  "encoded_fps": {encode_fps}, "mp4_mb": {size_mb:.2f}\n'
         '}\n')
     out_vol.commit()
     cache_vol.commit()
@@ -272,21 +282,24 @@ def _render(stage_rel: str, width: int, height: int, settle: int,
               timeout=8 * 3600, volumes=VOLS)
 def render_pro6000(stage_rel: str, width: int, height: int, settle: int,
                    subframes: int, fps: int, every: int) -> str:
-    return _render(stage_rel, width, height, settle, subframes, fps, every)
+    return _render(stage_rel, width, height, settle, subframes, fps,
+                   every, gpu_label="RTX-PRO-6000")
 
 
 @app.function(image=image, gpu="L40S", cpu=8, memory=32768,
               timeout=8 * 3600, volumes=VOLS)
 def render_l40s(stage_rel: str, width: int, height: int, settle: int,
                 subframes: int, fps: int, every: int) -> str:
-    return _render(stage_rel, width, height, settle, subframes, fps, every)
+    return _render(stage_rel, width, height, settle, subframes, fps,
+                   every, gpu_label="L40S")
 
 
 @app.function(image=image, gpu="A10G", cpu=8, memory=32768,
               timeout=8 * 3600, volumes=VOLS)
 def render_a10g(stage_rel: str, width: int, height: int, settle: int,
                 subframes: int, fps: int, every: int) -> str:
-    return _render(stage_rel, width, height, settle, subframes, fps, every)
+    return _render(stage_rel, width, height, settle, subframes, fps,
+                   every, gpu_label="A10G")
 
 
 VARIANTS = {"RTX-PRO-6000": render_pro6000, "L40S": render_l40s,

@@ -879,6 +879,14 @@ def author_cell_oxygen(
 
 # ── Camera, backdrop, legend ─────────────────────────────────────────
 
+# How close to straight-down a camera elevation may get. The up vector
+# used below is (0,0,1); at 90 degrees the view direction is parallel to
+# it and SetLookAt is degenerate. 89.0 leaves a visible margin at the
+# float32 precision USD stores a Matrix4d in, and a degree off vertical
+# is not a view anyone can tell apart from vertical.
+_ELEVATION_LIMIT_DEG = 89.0
+
+
 def author_event_camera(
     stage,
     center: Sequence[float],
@@ -922,6 +930,19 @@ def author_event_camera(
         dist = needed * 1.05
 
     def _eye_at(az_deg: float, el_deg: float) -> Gf.Vec3d:
+        # Elevation is held off the poles. At exactly +/-90 the eye sits
+        # straight above or below the target, the view direction becomes
+        # parallel to the (0,0,1) up vector below, and SetLookAt has no
+        # unique answer -- it returns a degenerate matrix whose inverse
+        # has basis vectors around 1.6e6 long instead of unit length.
+        # USD lerps Matrix4d time samples component-wise, so ONE such
+        # sample does not merely break its own frame: it drags every
+        # interpolated frame near it off to infinity. Clamping is the
+        # whole fix; a pole-safe up vector would change the roll of
+        # every existing camera, which is not worth it for a view
+        # nothing asks for.
+        el_deg = max(-_ELEVATION_LIMIT_DEG,
+                     min(_ELEVATION_LIMIT_DEG, float(el_deg)))
         a = math.radians(az_deg)
         e = math.radians(el_deg)
         return Gf.Vec3d(
