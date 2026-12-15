@@ -51,7 +51,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -164,10 +164,26 @@ void ssa_step_gillespie(
         }
         if (chosen < 0) chosen = n_reactions - 1;
 
-        // Apply state change (only for slow species)
-        for (int j = 0; j < n_slow; j++) {
-            int sp = slow_species[j];
-            state[cell * n_species + sp] += stoich_change[chosen * n_species + sp];
+        // Apply the FULL stoichiometry of the reaction that fired, to
+        // EVERY species it changes -- not only the slow ones.
+        //
+        // This loop used to run over slow_species, which dropped the
+        // fast half of every firing: A(slow) + B(fast) -> C(fast) took
+        // one A away and created no C. Atoms vanished, and because the
+        // ODE half separately integrated the same reaction's mean-field
+        // contribution to B and C, the reaction was also counted twice
+        // in two different ways. Which reactions may fire here is now
+        // decided by the caller, by zeroing the propensity of every
+        // reaction the ODE owns (see _reaction_partition), so applying
+        // the whole stoichiometry here cannot double-count.
+        //
+        // n_slow and slow_species are kept in the signature so the host
+        // call site does not change; they are deliberately unused.
+        (void) n_slow; (void) slow_species;
+        for (int sp = 0; sp < n_species; sp++) {
+            int d = stoich_change[chosen * n_species + sp];
+            if (d == 0) continue;
+            state[cell * n_species + sp] += d;
             state[cell * n_species + sp] = fmaxf(state[cell * n_species + sp], 0.0f);
         }
     }
@@ -604,6 +620,14 @@ class HybridSolver:
         self._step_count = 0
         self._time = 0.0
 
+        # SSA firings declined because the reactant pool could not pay
+        # for them. Counted rather than clamped: clamping a negative
+        # back to zero is how the old update created mass. A non-zero
+        # count here is not an error -- it is the hybrid method meeting
+        # a fractional fast pool -- but a count that grows with every
+        # step means the partition is wrong for this system.
+        self._rejected_firings = 0
+
         # Precomputed stoichiometry
         self._stoich_change = None
         self._stoich_reactants = None
@@ -785,31 +809,79 @@ class HybridSolver:
         else:
             self._step_hybrid_cpu(dt)
 
+    def _reaction_partition(self, slow_species: Sequence[int]) -> np.ndarray:
+        """Which reactions the SSA owns, derived from the species split.
+
+        Haseltine & Rawlings partition REACTIONS; this class partitions
+        SPECIES. A species split alone is not enough to run the two
+        halves, because a reaction that changes both a fast and a slow
+        species has to be owned by exactly one of them or its effect is
+        either lost or applied twice.
+
+        The rule is the conservative one: a reaction belongs to the SSA
+        if it changes ANY slow species. Then every firing is a whole
+        firing, and the ODE is left only with reactions that touch
+        nothing stochastic.
+
+        Returns a boolean mask over reactions, True where the SSA owns it.
+        """
+        slow = np.zeros(self.system.n_species, dtype=bool)
+        slow[list(slow_species)] = True
+        # A reaction "changes" a species where its NET stoichiometry is
+        # non-zero. A catalyst -- reactant and product in equal number --
+        # nets to zero and so does not drag a reaction into the SSA for
+        # being mentioned by it.
+        return np.any((self._stoich_change != 0) & slow[None, :], axis=1)
+
     def _step_hybrid_cpu(self, dt: float):
-        """CPU implementation of hybrid step."""
+        """CPU implementation of hybrid step.
+
+        Each reaction is advanced by exactly ONE of the two halves, so
+        the state change of a firing is never split or duplicated.
+        """
         state = self._backend.to_numpy(self._state.y)
 
-        # ODE step for fast species
-        if self._partition.n_fast > 0:
-            self._ode_step_cpu(state, dt, self._partition.fast_species)
+        ssa_owns = self._reaction_partition(self._partition.slow_species)
+        ode_owns = ~ssa_owns
 
-        # SSA step for slow species
-        if self._partition.n_slow > 0:
-            self._ssa_step_cpu(state, dt, self._partition.slow_species)
+        # ODE: only the reactions the SSA is not firing. Writing to the
+        # fast species only is right here -- an ODE-owned reaction
+        # changes no slow species by construction.
+        if self._partition.n_fast > 0 and ode_owns.any():
+            self._ode_step_cpu(state, dt, self._partition.fast_species,
+                               reaction_mask=ode_owns)
+
+        # SSA: the rest, applying each firing in full.
+        if ssa_owns.any():
+            self._ssa_step_cpu(state, dt, reaction_mask=ssa_owns)
 
         self._state.y = self._backend.xp.asarray(state)
 
     def _step_hybrid_gpu(self, dt: float):
-        """GPU implementation of hybrid step."""
+        """GPU implementation of hybrid step.
+
+        Carries the SAME reaction partition as ``_step_hybrid_cpu``. It
+        has to: both GPU halves below are CPU fallbacks, so without the
+        mask this path integrated every reaction into the fast species
+        AND fired every reaction in full -- the double-counting the
+        reaction partition exists to prevent, on the one path that was
+        not covered by a test.
+
+        The two halves are gated on ``ode_owns``/``ssa_owns``, not on
+        ``n_fast``/``n_slow``. A partition can leave a species on one
+        side with no reaction to go with it, and running a half that
+        owns no reaction is how an empty mask became "every reaction".
+        """
         import cupy as cp
 
-        # ODE step for fast species
-        if self._partition.n_fast > 0:
-            self._ode_step_gpu(dt)
+        ssa_owns = self._reaction_partition(self._partition.slow_species)
+        ode_owns = ~ssa_owns
 
-        # SSA step for slow species
-        if self._partition.n_slow > 0:
-            self._ssa_step_gpu(dt)
+        if self._partition.n_fast > 0 and ode_owns.any():
+            self._ode_step_gpu(dt, reaction_mask=ode_owns)
+
+        if ssa_owns.any():
+            self._ssa_step_gpu(dt, reaction_mask=ssa_owns)
 
         cp.cuda.Stream.null.synchronize()
 
@@ -828,37 +900,45 @@ class HybridSolver:
             self._ssa_step_gpu(dt, all_species=True)
         else:
             state = self._backend.to_numpy(self._state.y)
-            self._ssa_step_cpu(state, dt, list(range(self.system.n_species)))
+            self._ssa_step_cpu(state, dt)  # pure SSA: every reaction
             self._state.y = self._backend.xp.asarray(state)
 
-    def _ode_step_cpu(self, state: np.ndarray, dt: float, species_indices: List[int]):
-        """CPU ODE integration."""
+    def _ode_step_cpu(self, state: np.ndarray, dt: float,
+                      species_indices: List[int],
+                      reaction_mask: Optional[np.ndarray] = None):
+        """CPU ODE integration.
+
+        ``reaction_mask`` is forwarded to every RHS evaluation -- all
+        four of them under RK4. Masking only the first stage would
+        integrate a different system at each stage, which is a subtler
+        wrong answer than not masking at all.
+        """
         params = self._backend.to_numpy(self._params)
 
         if self.ode_method == "euler":
-            dydt = self._compute_rhs_cpu(state, params, species_indices)
+            dydt = self._compute_rhs_cpu(state, params, species_indices, reaction_mask)
             for sp in species_indices:
                 state[:, sp] += dt * dydt[:, sp]
                 state[:, sp] = np.maximum(state[:, sp], 0)
         elif self.ode_method == "rk4":
             # RK4 integration
             y0 = state.copy()
-            k1 = self._compute_rhs_cpu(y0, params, species_indices)
+            k1 = self._compute_rhs_cpu(y0, params, species_indices, reaction_mask)
             y1 = y0.copy()
             for sp in species_indices:
                 y1[:, sp] += 0.5 * dt * k1[:, sp]
 
-            k2 = self._compute_rhs_cpu(y1, params, species_indices)
+            k2 = self._compute_rhs_cpu(y1, params, species_indices, reaction_mask)
             y2 = y0.copy()
             for sp in species_indices:
                 y2[:, sp] += 0.5 * dt * k2[:, sp]
 
-            k3 = self._compute_rhs_cpu(y2, params, species_indices)
+            k3 = self._compute_rhs_cpu(y2, params, species_indices, reaction_mask)
             y3 = y0.copy()
             for sp in species_indices:
                 y3[:, sp] += dt * k3[:, sp]
 
-            k4 = self._compute_rhs_cpu(y3, params, species_indices)
+            k4 = self._compute_rhs_cpu(y3, params, species_indices, reaction_mask)
 
             for sp in species_indices:
                 state[:, sp] = y0[:, sp] + (dt / 6.0) * (k1[:, sp] + 2*k2[:, sp] + 2*k3[:, sp] + k4[:, sp])
@@ -869,11 +949,20 @@ class HybridSolver:
         state: np.ndarray,
         params: np.ndarray,
         species_indices: List[int],
+        reaction_mask: Optional[np.ndarray] = None,
     ) -> np.ndarray:
-        """Compute ODE RHS on CPU."""
+        """Compute ODE RHS on CPU.
+
+        ``reaction_mask`` selects the reactions this half integrates;
+        None means all of them, which is the pure-ODE path. In a hybrid
+        step it excludes every reaction the SSA fires, so a reaction is
+        never integrated here AND fired there.
+        """
         dydt = np.zeros_like(state)
 
         for r_idx, rxn in enumerate(self.system.reactions):
+            if reaction_mask is not None and not reaction_mask[r_idx]:
+                continue
             # Compute rate
             rate = np.full(self.n_cells, rxn.rate_constant, dtype=np.float32)
 
@@ -887,8 +976,14 @@ class HybridSolver:
 
         return dydt
 
-    def _ssa_step_cpu(self, state: np.ndarray, dt: float, species_indices: List[int]):
-        """CPU SSA step using Gillespie algorithm."""
+    def _ssa_step_cpu(self, state: np.ndarray, dt: float,
+                      reaction_mask: Optional[np.ndarray] = None):
+        """CPU SSA step using Gillespie algorithm.
+
+        ``reaction_mask`` selects the reactions this call may fire; None
+        means all of them, which is the pure-SSA path. Whatever fires is
+        applied in FULL -- see the state update below.
+        """
         target_time = self._time + dt
 
         for cell in range(self.n_cells):
@@ -896,7 +991,8 @@ class HybridSolver:
 
             while t < target_time:
                 # Compute propensities
-                propensities = self._compute_propensities_cpu(state[cell, :])
+                propensities = self._compute_propensities_cpu(
+                    state[cell, :], reaction_mask=reaction_mask)
                 a0 = np.sum(propensities)
 
                 if a0 <= 0:
@@ -920,18 +1016,78 @@ class HybridSolver:
                         break
 
                 if chosen < 0:
-                    chosen = len(propensities) - 1
+                    # Float32 summation can leave cumsum a hair under
+                    # r_val even at the last reaction. Fall back to the
+                    # last reaction with a NON-ZERO propensity, not the
+                    # last reaction: a masked-out reaction sits at zero,
+                    # and the plain `len - 1` handed the rounding slop
+                    # to whichever reaction happened to be last -- often
+                    # one the ODE half owns, which is exactly the
+                    # double-firing the mask is there to prevent.
+                    nonzero = np.flatnonzero(propensities > 0)
+                    if nonzero.size == 0:
+                        break
+                    chosen = int(nonzero[-1])
 
-                # Apply state change (only for slow species)
-                for sp_idx in species_indices:
-                    state[cell, sp_idx] += self._stoich_change[chosen, sp_idx]
-                    state[cell, sp_idx] = max(0, state[cell, sp_idx])
+                # Apply the FULL stoichiometry of the reaction that
+                # fired, to every species it changes.
+                #
+                # This loop used to run over the SLOW species only, so
+                # A(slow) + B(fast) -> C(fast) consumed one A and made
+                # no C: atoms disappeared on every firing that crossed
+                # the partition. Mass is conserved only if a reaction
+                # that happens, happens completely.
+                #
+                # Firing the whole reaction is safe against
+                # double-counting because reaction_mask already removed
+                # every reaction the ODE half integrates.
+                #
+                # ALL-OR-NOTHING. The update used to be
+                # ``max(0, state + delta)`` per species, which CREATED
+                # mass once the SSA started writing fast species: a fast
+                # pool is continuous, so a reactant sitting at 0.2 still
+                # has a positive propensity, and clamping its -1 to zero
+                # consumed 0.2 while the product still gained a whole
+                # molecule. Clamping a conservation law is not a
+                # safeguard, it is the leak. A firing that cannot be
+                # paid for does not happen at all.
+                new_vals = state[cell, :] + self._stoich_change[chosen, :]
+                if np.any(new_vals < 0):
+                    self._rejected_firings += 1
+                    continue
+                state[cell, :] = new_vals
 
-    def _compute_propensities_cpu(self, state: np.ndarray) -> np.ndarray:
-        """Compute reaction propensities for a single cell."""
+    def _compute_propensities_cpu(
+        self,
+        state: np.ndarray,
+        reaction_mask: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """Compute reaction propensities for a single cell.
+
+        A reaction outside ``reaction_mask`` gets propensity zero, so it
+        can neither be chosen nor contribute to ``a0`` -- which is what
+        keeps the ODE's reactions from also firing stochastically.
+        """
         propensities = np.zeros(self.system.n_reactions, dtype=np.float32)
 
         for r_idx, rxn in enumerate(self.system.reactions):
+            if reaction_mask is not None and not reaction_mask[r_idx]:
+                continue
+
+            # A firing the reactant pools cannot pay for has propensity
+            # zero, so it is never selected. Without this the mass-
+            # action factor below is positive for a fractional pool --
+            # 0.2 of a molecule gives a positive rate for a reaction
+            # that consumes a whole one -- and the firing would be
+            # declined downstream, spending a tau for nothing.
+            #
+            # On integer counts with unit stoichiometry this changes
+            # NOTHING: state >= 1 satisfies it, and state == 0 already
+            # zeroes the factor below. It bites only where the old code
+            # was wrong -- fractional pools and stoichiometry above one.
+            if np.any(state + self._stoich_change[r_idx, :] < 0):
+                continue
+
             rate = rxn.rate_constant
 
             # Combinatorial factor for reactants
@@ -943,22 +1099,43 @@ class HybridSolver:
 
         return propensities
 
-    def _ode_step_gpu(self, dt: float, all_species: bool = False):
-        """GPU ODE integration."""
+    def _ode_step_gpu(self, dt: float, all_species: bool = False,
+                      reaction_mask: Optional[np.ndarray] = None):
+        """GPU ODE integration.
+
+        Still a CPU fallback -- there is no device-side ODE. It takes a
+        ``reaction_mask`` anyway, because the hybrid caller has one and
+        dropping it here silently reintroduced the double-counting the
+        mask exists to stop. None means every reaction, which is the
+        pure-ODE path.
+        """
         # Simplified GPU ODE - would need full implementation
         # For now, fall back to CPU
         state = self._backend.to_numpy(self._state.y)
         species = list(range(self.system.n_species)) if all_species else self._partition.fast_species
-        self._ode_step_cpu(state, dt, species)
+        self._ode_step_cpu(state, dt, species, reaction_mask=reaction_mask)
         self._state.y = self._backend.xp.asarray(state)
 
-    def _ssa_step_gpu(self, dt: float, all_species: bool = False):
-        """GPU SSA step."""
+    def _ssa_step_gpu(self, dt: float, all_species: bool = False,
+                      reaction_mask: Optional[np.ndarray] = None):
+        """GPU SSA step.
+
+        Still a CPU fallback. ``reaction_mask`` is forwarded for the
+        same reason as above: this is the hybrid SLOW half when the
+        hybrid caller invokes it, not the pure-SSA path, and firing
+        every reaction here duplicated whatever the ODE half had just
+        integrated. None means every reaction (pure SSA).
+
+        ``all_species`` is now unused -- the SSA applies a firing to
+        every species the reaction changes, never to a species subset,
+        because a partial firing is what lost mass in the first place.
+        It is kept so the existing call sites still type-check.
+        """
         # Simplified GPU SSA - would need full implementation
         # For now, fall back to CPU
+        del all_species
         state = self._backend.to_numpy(self._state.y)
-        species = list(range(self.system.n_species)) if all_species else self._partition.slow_species
-        self._ssa_step_cpu(state, dt, species)
+        self._ssa_step_cpu(state, dt, reaction_mask=reaction_mask)
         self._state.y = self._backend.xp.asarray(state)
 
     def get_state(self) -> np.ndarray:

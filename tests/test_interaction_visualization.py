@@ -629,6 +629,41 @@ def test_the_camera_pulls_back_far_enough_to_contain_the_tissue():
     assert info["distance"] >= 150.0 / math.sin(half_fov)
 
 
+def test_a_vertical_orbit_elevation_does_not_degenerate_the_camera():
+    """The up vector is (0,0,1); at 90 degrees the view is parallel to it.
+
+    ``Gf.Matrix4d.SetLookAt`` has no unique answer there, and the inverse
+    this function takes came back with basis vectors 3.4e38 long -- float
+    max. That is not confined to its own frame: USD interpolates
+    Matrix4d time samples component-wise, so one such sample drags every
+    neighbouring frame off with it.
+
+    An elevation of 90 is not a view anybody asks for, which is why it
+    went unnoticed; it is reachable through ``--usd-orbit-elevation``.
+    Asserting orthonormality rather than a clamped angle, so the test
+    survives a change of limit: a camera basis is unit length or the
+    matrix is broken.
+    """
+    for elevation in (0.0, 89.0, 90.0, -90.0, 270.0):
+        stage = _stage()
+        info = iusd.author_event_camera(
+            stage, (0.0, 0.0, 0.0), 100.0, elevation_deg=elevation,
+            orbit_degrees=360.0, orbit_frames=(0, 60), orbit_samples=9,
+            orbit_elevation_deg=elevation)
+        op = UsdGeom.Xformable(
+            UsdGeom.Camera.Get(stage, info["path"])).GetOrderedXformOps()[0]
+        times = op.GetTimeSamples()
+        assert times, f"no orbit samples authored at elevation {elevation}"
+        for tc in times:
+            m = op.Get(Usd.TimeCode(tc))
+            for row in range(3):
+                length = math.sqrt(sum(m[row][c] ** 2 for c in range(3)))
+                assert length == pytest.approx(1.0, abs=1e-6), (
+                    f"elevation {elevation}, time {tc}: camera basis row "
+                    f"{row} has length {length}, so SetLookAt was "
+                    "degenerate and this matrix is not a rotation")
+
+
 def test_the_camera_authors_a_backdrop_behind_everything():
     stage = _stage()
     info = iusd.author_event_camera(stage, (0.0, 0.0, 0.0), 10.0)

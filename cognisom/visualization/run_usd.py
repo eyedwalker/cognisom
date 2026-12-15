@@ -234,6 +234,10 @@ class RunWriteReport:
     bonds: Dict[str, Any] = field(default_factory=dict)
     oxygen: Dict[str, Any] = field(default_factory=dict)
     legend: Optional[str] = None
+    #: The authored camera orbit, or None when the camera is static
+    #: (the default). Carries degrees, samples and the time codes swept,
+    #: so a render can say which it was looking at.
+    orbit: Optional[Dict[str, Any]] = None
     bytes: int = 0
     #: Appearance key -> what was drawn for it (entity, mesh_type,
     #: prototype, diameter_um, size_source, cited, colour, note,
@@ -612,6 +616,9 @@ def write_run(path: str, source: Any, *,
               bonds: bool = True,
               camera: bool = True,
               legend_png: Optional[str] = None,
+              orbit_degrees: float = 0.0,
+              orbit_samples: int = 97,
+              orbit_elevation_deg: Optional[float] = None,
               grid: int = PROTOTYPE_GRID) -> RunWriteReport:
     """Author ``source`` (an :class:`EngineRunner` after ``run()``) at ``path``.
 
@@ -871,7 +878,32 @@ def write_run(path: str, source: Any, *,
     if camera:
         extra_pts = [tuple(map(float, p)) for p in cells.positions.reshape(-1, 3)[::max(1, cells.positions.size // 3000 or 1)]] if cells.ids else None
         center, radius = events_bounds(evs, extra_points=extra_pts)
-        author_event_camera(stage, center, radius, path=CAMERA_PATH)
+        # The orbit spans the stage's OWN time range, so the fly-through
+        # and the simulation finish together however long the run was.
+        # It is off by default: the shipped recording is a fixed
+        # viewpoint on purpose, because a moving camera and a changing
+        # tumour in one shot make it impossible to tell which of the two
+        # moved.
+        cam_info = author_event_camera(
+            stage, center, radius, path=CAMERA_PATH,
+            orbit_degrees=orbit_degrees,
+            # frame_map, NOT report.frames: frame_map.first/last are what
+            # SetStartTimeCode/SetEndTimeCode are authored from, so this
+            # is the stage's real time range. report.frames counts
+            # something else (the shipped run has 1681 time codes and a
+            # 337-frame video), and anchoring the orbit to it would end
+            # the sweep a fifth of the way through.
+            orbit_frames=((float(frame_map.first), float(frame_map.last))
+                          if orbit_degrees and len(frame_map) > 1 else None),
+            orbit_samples=orbit_samples,
+            orbit_elevation_deg=orbit_elevation_deg)
+        report.orbit = cam_info.get("orbit")
+        if orbit_degrees and report.orbit is None:
+            raise ValueError(
+                f"an orbit of {orbit_degrees} deg was asked for and NOT "
+                f"authored: frames={report.frames}, samples={orbit_samples}. "
+                "A stage that silently ships a static camera is the bug "
+                "this check exists to stop.")
         if legend_png:
             from .legend_texture import render_legend_png
             entries = legend_entries_for(sorted(report.markers.get("drawn", {})))
