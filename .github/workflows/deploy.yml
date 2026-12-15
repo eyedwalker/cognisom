@@ -1,4 +1,4 @@
-name: Test, Build & Push
+name: Test, Build, Push & Deploy
 
 on:
   push:
@@ -143,33 +143,197 @@ jobs:
             -t "$IMAGE:latest" .
           docker push "$IMAGE" --all-tags
 
-      # NOTE: the ECS deploy steps that used to live here were removed.
-      # They targeted cluster `cognisom-production-cluster` in us-east-1,
-      # which does not exist in any region -- so every push to main since
-      # 2026-05-19 failed at this step, and the old `|| true` on the test job
-      # hid the other half of the breakage. Production actually runs on the
-      # EC2 host `apps-server`, deployed over SSM by hand.
+      # The ECS deploy steps that used to live here were removed: they targeted
+      # cluster `cognisom-production-cluster` in us-east-1, which does not exist
+      # in any region -- so every push to main from 2026-05-19 failed at this
+      # step, and the old `|| true` on the test job hid the other half of the
+      # breakage. Production runs on the EC2 host `apps-server`; the `deploy`
+      # job below is what rolls out to it, over SSM.
       #
-      # This job now does the part that genuinely works and is genuinely
-      # useful: build the image, run the in-container smoke check (MHCflurry
-      # loads as the runtime user, gunicorn's target imports), and push a
-      # tagged, verified image to ECR. Rolling it out stays a deliberate act
-      # rather than a side effect of merging.
-      #
-      # To deploy the image this job just pushed:
-      #   aws ssm send-command --region us-west-2 \
-      #     --instance-ids i-045606a6ff1b09070 \
-      #     --document-name AWS-RunShellScript \
-      #     --parameters 'commands=["bash /opt/cognisom/bin/deploy-apps-server.sh --pull <sha>"]'
-      #
-      # Restoring an automated deploy means either standing up the ECS stack
-      # that infrastructure/terraform/ecs.tf already describes, or replacing
-      # these steps with the SSM rollout above -- a real decision, not a
-      # missing line.
+      # This job builds the image, runs the in-container smoke check (MHCflurry
+      # loads as the runtime user, gunicorn's target imports) and pushes it
+      # tagged with the FULL commit sha. The deploy job pulls THAT tag and not
+      # `latest`, which is what makes a rollout immune to the 2026-12-10 race
+      # where two concurrent main builds left `latest` on the predecessor of
+      # main's tip.
       - name: Report pushed image
         run: |
           echo "Image pushed to ECR:"
           echo "  ${{ steps.ecr-login.outputs.registry }}/$ECR_REPOSITORY:${{ github.sha }}"
           echo "  ...:latest"
-          echo ""
-          echo "NOT deployed. See the note in this workflow for the rollout command."
+
+  # ── Roll out to production ─────────────────────────────────
+  # Merging to main deploys cognisom.com.
+  #
+  # This reverses what this workflow used to encode -- "rolling it out stays a
+  # deliberate act rather than a side effect of merging". That was written when
+  # the only automated path was the broken ECS deploy above, and the cost of
+  # the manual step was that production sat behind main: on 2026-12-14 the
+  # image for main's tip was built, pushed, and never rolled out, so the site
+  # ran a commit older than main until someone noticed. Changed 2026-12-15 by
+  # explicit request.
+  #
+  # What makes this safe is in deploy/deploy-apps-server.sh, not here: it pulls
+  # the image and runs its pre-flight checks BEFORE stopping the running
+  # container, and keeps the outgoing container as `cognisom-dashboard-prev`.
+  # A bad or missing image therefore fails this job with the site still up,
+  # which is exactly what happened on the first rollout attempt of 2026-12-15.
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    # Never from a pull request, never from another branch, and never for a
+    # GPU build: `enable_gpu` builds Dockerfile.gpu but still tags it with the
+    # commit sha, so rolling that tag out would put the GPU image on the
+    # production web host. A GPU dispatch still builds and pushes; it just
+    # does not deploy.
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.inputs.enable_gpu != 'true'
+    environment: production
+
+    # Serialise rollouts, and never cancel one in flight: a cancellation
+    # between `docker stop` and the health check would leave the site down
+    # with no job left watching it.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Both of these fail inside SSM too, but with a message nobody can read.
+      # Checking here turns "exit status 1" into a sentence.
+      - name: Check the image and the host are both there
+        env:
+          INSTANCE_ID: i-045606a6ff1b09070
+        run: |
+          set -euo pipefail
+          aws ecr describe-images --region "$AWS_REGION" \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="${{ github.sha }}" >/dev/null
+          echo "image ${{ github.sha }} is present in ECR"
+
+          PING=$(aws ssm describe-instance-information --region "$AWS_REGION" \
+            --filters "Key=InstanceIds,Values=$INSTANCE_ID" \
+            --query 'InstanceInformationList[0].PingStatus' --output text)
+          echo "SSM agent on $INSTANCE_ID: $PING"
+          if [ "$PING" != "Online" ]; then
+            echo "::error::apps-server is not reachable over SSM (PingStatus=$PING); nothing was deployed"
+            exit 1
+          fi
+
+      - name: Roll out over SSM and wait for it
+        env:
+          INSTANCE_ID: i-045606a6ff1b09070
+        run: |
+          set -euo pipefail
+
+          # The FULL 40-char sha. ECR holds no short tag, so `--pull 70dd5c7`
+          # dies with `manifest unknown` -- safely, before the container swap,
+          # but it dies. github.sha is already full length: do not shorten it.
+          CMD=$(aws ssm send-command --region "$AWS_REGION" \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 900 \
+            --comment "deploy ${{ github.sha }}" \
+            --parameters 'commands=["bash /opt/cognisom/bin/deploy-apps-server.sh --pull ${{ github.sha }} 2>&1"]' \
+            --query 'Command.CommandId' --output text)
+          echo "SSM command: $CMD"
+
+          # Written as `while`/`break` on purpose. `until STATUS=$(...); case
+          # ... esac; do ...; done` exits on its first pass: a `case` with no
+          # matching pattern returns 0, which satisfies the `until`.
+          STATUS=Pending
+          for _ in $(seq 1 60); do
+            sleep 15
+            STATUS=$(aws ssm get-command-invocation --region "$AWS_REGION" \
+              --command-id "$CMD" --instance-id "$INSTANCE_ID" \
+              --query 'Status' --output text 2>/dev/null || echo Pending)
+            echo "  $STATUS"
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut) break ;;
+            esac
+          done
+
+          # Fetching the log is allowed to fail; the verdict below is not.
+          echo "----- rollout stdout -----"
+          aws ssm get-command-invocation --region "$AWS_REGION" \
+            --command-id "$CMD" --instance-id "$INSTANCE_ID" \
+            --query 'StandardOutputContent' --output text || true
+          echo "----- rollout stderr -----"
+          aws ssm get-command-invocation --region "$AWS_REGION" \
+            --command-id "$CMD" --instance-id "$INSTANCE_ID" \
+            --query 'StandardErrorContent' --output text || true
+
+          # No `|| true` on the verdict. The ECS deploy this replaces failed
+          # for four months behind exactly that.
+          if [ "$STATUS" != "Success" ]; then
+            echo "::error::rollout $STATUS -- see the output above"
+            echo "::error::The outgoing container is kept as cognisom-dashboard-prev. Roll back with:"
+            echo "::error::  docker rm -f cognisom-dashboard && docker rename cognisom-dashboard-prev cognisom-dashboard && docker start cognisom-dashboard"
+            exit 1
+          fi
+
+      # A green rollout is not a correct site. The container's own health check
+      # polls port 5000 from INSIDE the container, which is why four months of
+      # /api/* 502s stayed green: a check that cannot see the failure is worse
+      # than none. These run from outside, where nginx and the public are.
+      #
+      # The first is the load-bearing one. Step 6 of the deploy script
+      # regenerates /audit.html from the image NOW SERVING and stamps the
+      # commit into it, so finding this commit there proves the rollout is
+      # what the public actually gets -- not merely that a container started.
+      #
+      # scripts/live_probe.py is the deeper check: it opens Streamlit's
+      # websocket and reads back what each page rendered, which is the only way
+      # to tell a rendered page from the identical HTML shell that every URL
+      # returns. It needs the app's own dependencies, so it stays manual:
+      #   python scripts/live_probe.py landing roadmap biousd cells methods --media
+      - name: Verify cognisom.com is serving this commit
+        run: |
+          set -euo pipefail
+
+          # Deliberately no `curl ... | grep -q`: grep exits on first match,
+          # curl takes SIGPIPE, and `pipefail` then fails the step on a
+          # SUCCESSFUL match. Capture first, test after.
+          SERVED=no
+          for i in $(seq 1 10); do
+            BODY=$(curl -fsS -m 20 https://cognisom.com/audit.html || echo "")
+            case "$BODY" in
+              *"${{ github.sha }}"*) SERVED=yes; break ;;
+            esac
+            echo "  /audit.html does not stamp this commit yet ($i/10)"
+            sleep 10
+          done
+          if [ "$SERVED" != "yes" ]; then
+            echo "::error::cognisom.com is not serving ${{ github.sha }}"
+            exit 1
+          fi
+          echo "/audit.html stamps ${{ github.sha }}"
+
+          HEALTH=$(curl -fsS -m 20 https://cognisom.com/api/health || echo "")
+          echo "/api/health -> $HEALTH"
+          case "$HEALTH" in
+            *'"status"'*) : ;;
+            *) echo "::error::/api/health did not answer as JSON -- nginx is 502ing the API"; exit 1 ;;
+          esac
+
+          for path in robots.txt sitemap.xml; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "https://cognisom.com/$path")
+            echo "  /$path -> $CODE"
+            if [ "$CODE" != "200" ]; then
+              echo "::error::/$path returned $CODE"
+              exit 1
+            fi
+          done
+
+          echo "cognisom.com is live on ${{ github.sha }}"
