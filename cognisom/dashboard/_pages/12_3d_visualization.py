@@ -54,13 +54,27 @@ with tab_live3d:
     # REAL PHYSICS ENGINE SIMULATION
     # ══════════════════════════════════════════════════════════════════
     st.markdown("### 🔬 Physics Engine Simulation")
+    # Each bullet below names a module this page actually enables, in the
+    # `modules_enabled` dict further down. The first bullet used to read
+    # "Cell mechanics (repulsion, adhesion, chemotaxis)", which was the
+    # one claim here that was false: cell_mechanics is off by default in
+    # the engine because its stiffnesses are unsourced, and this page
+    # never enabled it. tests/test_the_3d_page_claims_only_what_it_runs.py
+    # fails if a bullet names a module the dict does not switch on.
     st.info("""
     **Real Simulation** — Runs the actual Cognisom physics engine with:
-    - Cell mechanics (repulsion, adhesion, chemotaxis)
     - Metabolism (O₂, glucose, ATP dynamics)
     - Cell cycle (G1→S→G2→M phases)
     - Immune response (T cells, NK cells, macrophages)
+    - Blood supply (per-cell oxygen from the capillary lattice)
+    - Androgen receptor and PSA, per cell, at that cell's tissue DHT
     """)
+    st.caption(
+        "Contact mechanics, the epigenetic, circadian and morphogen "
+        "modules are OFF on this page — the first because its "
+        "stiffnesses are unsourced, the rest for speed. See "
+        "?page=methods for what each module does to a run."
+    )
 
     with st.expander("⚙️ Simulation Configuration", expanded=True):
         col_s1, col_s2, col_s3 = st.columns(3)
@@ -110,7 +124,18 @@ with tab_live3d:
         # the engine uses a placeholder driver, which the caption says.
         subject = describe_subject(patient_from_session(st.session_state))
 
-        # Configure modules
+        # Configure modules.
+        #
+        # This dict REPLACES EngineRunner's defaults rather than updating
+        # them (engine_runner: `modules_enabled or {...}`), and
+        # registration is `.get(name, False)` -- so a module left out
+        # here is OFF, not defaulted. ar_signaling was left out, which is
+        # how the AR/PSA pathway came to be absent from the one page that
+        # advertises "the actual Cognisom physics engine": the engine
+        # turns it on by default at ~2 ms per step per 100 cells, and
+        # this page silently turned it off by not mentioning it. Every
+        # module is now named explicitly, on or off, so an omission
+        # cannot be a decision again.
         modules_enabled = {
             "cellular": mod_cellular,
             "immune": mod_immune,
@@ -118,6 +143,15 @@ with tab_live3d:
             "spatial": mod_spatial,
             "lymphatic": True,
             "molecular": True,
+            # The subject of the product: the AR/PSA pathway in every
+            # cell at that cell's tissue DHT, and the only consumer of
+            # the testosterone signal. Without it castration and
+            # enzalutamide have nothing to act on here.
+            "ar_signaling": True,
+            # Off, and listed so the banner below can be checked against
+            # this dict. cell_mechanics' stiffnesses have nothing in the
+            # parameter library behind them.
+            "cell_mechanics": False,
             "epigenetic": False,  # Faster without these
             "circadian": False,
             "morphogen": False,
@@ -380,7 +414,13 @@ with tab_live3d:
     # DEMO VISUALIZATION (for quick preview without running engine)
     # ══════════════════════════════════════════════════════════════════
     st.markdown("### 🎨 Demo Visualization (No Engine)")
-    st.success("**In-Browser 3D** — Quick preview without running the simulation engine.")
+    # st.success was the wrong colour for this: green reads as "this
+    # worked" next to the real run above, which uses the same badge.
+    st.warning(
+        "**Illustration — not simulation output.** Cell positions and "
+        "motion below are generated in the browser. Nothing here is a "
+        "result; the engine run is the section above."
+    )
 
     # Configuration
     col_cfg1, col_cfg2, col_cfg3 = st.columns(3)
@@ -595,6 +635,17 @@ with tab_live3d:
 
     # ── Detailed Cell View with Prim Editor ───────────────────────────
     st.markdown("### 🔬 Detailed Cell View — Prim Editor")
+    # An authoring tool, not a readout. The engine carries no organelle:
+    # CellState has metabolism, cycle phase, oxygen, MHC-I and AR, and
+    # nothing whatever about a nucleus, a mitochondrion, an ER or a
+    # Golgi. Everything this editor shows is a shape the user positions
+    # by hand, so nothing in it can be read as a measurement of a cell.
+    st.warning(
+        "**Illustration — not simulation output.** This is a drawing "
+        "tool for building a cell diagram. The engine models no "
+        "organelles at all, so no size, position or count set here "
+        "comes from, or goes to, a simulation."
+    )
     st.info("""
     **How to use this editor:**
     1. Select a cell type to set the base colors
@@ -1150,8 +1201,24 @@ with tab_live3d:
     # ══════════════════════════════════════════════════════════════════
     # BIOLOGICAL PROCESSES SIMULATIONS
     # ══════════════════════════════════════════════════════════════════
-    st.markdown("## 🧬 Biological Process Simulations")
-    st.info("Select a biological process to visualize realistic cellular dynamics")
+    # NOT simulations. Every frame below is a hand-authored Three.js
+    # animation: the positions, the timings and the stages are written
+    # into the JavaScript, and no module of the engine is called. Three
+    # of the five processes offered -- the central dogma, viral
+    # infection and apoptosis -- are not modelled anywhere in this
+    # repository at any level. The heading said "Simulations" and the
+    # line under it said "realistic cellular dynamics", on a page whose
+    # other tabs show real runs, which is the whole of the problem.
+    st.markdown("## 🧬 Biological Process Animations")
+    st.warning(
+        "**Animations — not simulation output.** These are hand-drawn "
+        "teaching animations. Nothing below is computed by the Cognisom "
+        "engine: the motion is scripted in the viewer, and the central "
+        "dogma, viral infection and apoptosis cascades are not modelled "
+        "by any module. For engine output use the Live 3D, Cell "
+        "Population, Spatial Fields and Scientific Inspector tabs."
+    )
+    st.caption("Select a process to view its animation.")
 
     process_type = st.selectbox(
         "Select Process",
@@ -2424,6 +2491,17 @@ with tab_cells:
             n_normal=n_normal, n_cancer=n_cancer, n_immune=n_immune,
         )
         st.session_state["viz_cells"] = cells
+        # Stamped so every later tab that reuses viz_cells -- the
+        # interaction network, the contact map, the exporters -- can say
+        # whether it is drawing a run or a generator. Without the stamp
+        # they all looked identical.
+        st.session_state["viz_cells_source"] = "illustration"
+        st.warning(
+            "**Illustration — not simulation output.** These cells, "
+            "their positions and their per-cell state were generated, "
+            "not simulated. Switch the data source above to \"From "
+            "Simulation State\" to view a run."
+        )
     else:
         # Real cells from the last recorded frame of a run.
         #
@@ -2439,6 +2517,7 @@ with tab_cells:
         if frames:
             cells = frames[-1]["cells"]
             st.session_state["viz_cells"] = cells
+            st.session_state["viz_cells_source"] = "engine"
             st.caption(
                 f"Showing {len(cells)} cells from the final recorded frame "
                 f"(t = {frames[-1]['time']:.1f} h). Use the Scientific "
@@ -2452,6 +2531,7 @@ with tab_cells:
             )
             cells = []
             st.session_state["viz_cells"] = cells
+            st.session_state["viz_cells_source"] = "none"
 
     # Render options
     col_a, col_b, col_c = st.columns(3)
@@ -2514,15 +2594,63 @@ with tab_cells:
 with tab_fields:
     st.subheader("3D Concentration Fields")
 
+    # Where the grids come from.
+    #
+    # This tab called SpatialFieldRenderer.generate_demo_fields()
+    # unconditionally -- a seeded RNG over an analytic radial formula,
+    # whose own source comment reads "O2: high at edges, low in center
+    # (tumor hypoxia)" -- and presented the result under the heading
+    # "3D Concentration Fields" with nothing to say it was not a run.
+    # One of the fields offered was VEGF, which is not one of the
+    # engine's six signals at all.
+    #
+    # SpatialModule has held a real np.ndarray per field all along
+    # (SpatialField.concentration). EngineRunner.get_field_grids() is
+    # the accessor that was missing. A run is now preferred, and the
+    # illustration is kept only behind a label that says what it is --
+    # it is still useful for seeing what the viewer does before paying
+    # for a simulation.
+    _runner = st.session_state.get("sim_runner")
+    _engine_fields = _runner.get_field_grids() if _runner is not None else {}
 
-    # Generate demo fields
-    if "viz_fields" not in st.session_state:
-        st.session_state["viz_fields"] = SpatialFieldRenderer.generate_demo_fields()
-
-    fields = st.session_state["viz_fields"]
+    if _engine_fields:
+        fields = _engine_fields["grids"]
+        _field_units = _engine_fields["units"]
+        st.session_state["viz_fields"] = fields
+        st.session_state["viz_fields_source"] = "engine"
+        st.success(
+            f"**Engine output** — {len(fields)} fields solved by the "
+            f"spatial module, on a "
+            f"{'x'.join(str(n) for n in next(iter(fields.values())).shape)} "
+            f"grid at {_engine_fields['resolution_um']:.0f} um/voxel, "
+            f"as they stood at t = {_engine_fields['time']:.2f} h."
+        )
+    else:
+        fields = SpatialFieldRenderer.generate_demo_fields()
+        _field_units = {k: "illustration, not a scale" for k in fields}
+        st.session_state["viz_fields"] = fields
+        st.session_state["viz_fields_source"] = "illustration"
+        st.warning(
+            "**Illustration — not simulation output.** The surfaces "
+            "below are an analytic radial formula over a seeded random "
+            "number generator, drawn to show what the viewer does. No "
+            "cell, vessel or diffusion solver produced them, the values "
+            "are on no scale, and one of them (VEGF) is not a signal "
+            "this engine carries at all. "
+            + (
+                "Run the physics simulation on the Live 3D tab with "
+                "Spatial Fields enabled and this tab will show that "
+                "run's grids instead."
+                if _runner is None else
+                "This run has no spatial fields — the spatial module "
+                "was switched off for it. Re-run with Spatial Fields "
+                "checked on the Live 3D tab."
+            )
+        )
 
     field_name = st.selectbox("Field", list(fields.keys()), key="field_select")
     field_data = fields[field_name]
+    st.caption(f"Units: {_field_units.get(field_name, 'not stated')}")
 
     view_mode = st.radio(
         "View Mode",
@@ -2598,32 +2726,192 @@ with tab_network:
     st.subheader("Cell Interaction Network")
 
 
-    # Use cells from Tab 1 or generate
+    # Use cells from Tab 1 or generate. Tab 1 writes viz_cells from
+    # either a run or its own demo generator, so the nodes here are only
+    # as real as whatever was last selected there -- which the caption
+    # below says, because a network drawn over invented nodes looks
+    # exactly like one drawn over a run.
     cells = st.session_state.get("viz_cells")
     if not cells:
         cells = CellPopulationRenderer.generate_demo_cells()
         st.session_state["viz_cells"] = cells
+        st.session_state["viz_cells_source"] = "illustration"
+    if st.session_state.get("viz_cells_source") == "engine":
+        st.caption(
+            "Nodes: cells from the last recorded frame of the run."
+        )
+    else:
+        st.caption(
+            "Nodes: generated cells — **not simulation output**. Set "
+            "the Cell Population tab's data source to \"From Simulation "
+            "State\" to put a run's cells here."
+        )
 
     net_renderer = InteractionNetworkRenderer()
 
-    # Generate interactions
-    col1, col2 = st.columns(2)
-    n_interactions = col1.slider("Number of Interactions", 5, 100, 30, key="n_interact")
-    layout_mode = col2.selectbox("Layout", ["spatial", "force"], key="net_layout")
+    # Where the edges come from.
+    #
+    # generate_demo_interactions picks a random source, a random target
+    # and a random one of five interaction types, and this tab drew the
+    # result as a "Cell Interaction Network" with an "Interaction
+    # Statistics" panel reporting its mean, max and min strength -- four
+    # decimal places of a uniform(0.1, 1.0).
+    #
+    # Killing is the only cell-to-cell interaction this engine records
+    # with both ends identified, so it is the only edge that can be
+    # drawn from a run. Paracrine, juxtacrine, exosome, chemotaxis and
+    # inhibition are in the renderer's palette and in no module's
+    # output.
+    _runner = st.session_state.get("sim_runner")
+    _real_edges = _runner.get_kill_interactions() if _runner is not None else []
 
-    interactions = net_renderer.generate_demo_interactions(cells, n_interactions=n_interactions)
+    # A kill is a POINT, not an edge.
+    #
+    # chase_displacement caps a chase step at the remaining distance, so
+    # a killer that closes inside its 5 um kill radius in one step lands
+    # exactly on its target before firing. MEASURED 2026-12-15 over a
+    # 6 h Immunotherapy run: 7 kills, killer-target separation 0.000000
+    # um for all 7. Drawing those ids as a line gives a zero-length line
+    # -- a "network" that reports N edges and shows none. So the run is
+    # drawn as the kill map it is, and the edge network stays with the
+    # illustration it was built for.
+    if _real_edges:
+        interactions = _real_edges
+        import plotly.graph_objects as _go
+        _pos = [d["target_position"] for d in _real_edges
+                if d["target_position"]]
+        st.success(
+            f"**Engine output** — {len(interactions)} immune kills "
+            "recorded, drawn where they happened."
+        )
+        st.caption(
+            "Killing is the only cell-to-cell interaction this engine "
+            "records with both ends identified, and the killer is on "
+            "top of its target at the instant it fires (the chase step "
+            "is capped at the remaining distance), so a kill has one "
+            "coordinate and not two. The five other interaction types "
+            "in this renderer's legend — paracrine, juxtacrine, "
+            "exosome, chemotaxis, inhibition — are emitted by no module "
+            "and are not drawn."
+        )
+        if _pos:
+            _kx = [p[0] for p in _pos]
+            _ky = [p[1] for p in _pos]
+            _kz = [p[2] for p in _pos]
+            _kfig = _go.Figure()
+            # Living cells for context, so a kill map is not three dots
+            # in an empty box -- but NAMED for what they are. `cells`
+            # comes from the Cell Population tab and may be generated
+            # while these kills are real, and a grey cloud labelled
+            # "cells in final frame" beside real red markers would put
+            # the fabrication back one layer down from where it was
+            # just removed.
+            _cells_are_real = (
+                st.session_state.get("viz_cells_source") == "engine"
+            )
+            if cells:
+                _kfig.add_trace(_go.Scatter3d(
+                    x=[c["position"][0] for c in cells],
+                    y=[c["position"][1] for c in cells],
+                    z=[c["position"][2] for c in cells],
+                    mode="markers",
+                    name=("cells in the final frame" if _cells_are_real
+                          else "GENERATED cells (not this run)"),
+                    marker=dict(size=3, color="#B0BEC5", opacity=0.45),
+                    hoverinfo="skip",
+                ))
+                if not _cells_are_real:
+                    st.caption(
+                        "The grey cells are **not simulation output** — "
+                        "they are the Cell Population tab's generated "
+                        "set. Only the red kill markers come from the "
+                        "run. Switch that tab to \"From Simulation "
+                        "State\" to see the run's own cells here."
+                    )
+            _kfig.add_trace(_go.Scatter3d(
+                x=_kx, y=_ky, z=_kz, mode="markers", name="immune kill",
+                marker=dict(size=7, color="#F44336",
+                            line=dict(width=1, color="white")),
+                text=[f"t = {d['time']:.2f} h — {d['label']}"
+                      for d in _real_edges if d["target_position"]],
+                hoverinfo="text",
+            ))
+            _kfig.update_layout(
+                title=f"Recorded immune kills ({len(_pos)})",
+                scene=dict(xaxis_title="x (um)", yaxis_title="y (um)",
+                           zaxis_title="z (um)", aspectmode="data"),
+                height=600, margin=dict(l=0, r=0, t=40, b=0),
+            )
+            st.plotly_chart(_kfig, use_container_width=True)
+        else:
+            st.info(
+                "The recorded kills carry no coordinate, so there is "
+                "nothing to place."
+            )
+        with st.expander("Who killed whom"):
+            st.dataframe(
+                [{"t (h)": round(d["time"], 3), "killer id": d["source"],
+                  "target id": d["target"], "what": d["label"]}
+                 for d in _real_edges],
+                use_container_width=True, hide_index=True,
+            )
+        layout_mode = None
+    else:
+        col1, col2 = st.columns(2)
+        n_interactions = col1.slider(
+            "Number of Interactions", 5, 100, 30, key="n_interact")
+        layout_mode = col2.selectbox("Layout", ["spatial", "force"], key="net_layout")
+        interactions = net_renderer.generate_demo_interactions(
+            cells, n_interactions=n_interactions)
+        st.warning(
+            "**Illustration — not simulation output.** Every edge "
+            "below, its type and its strength, came from a seeded "
+            "random number generator. "
+            + (
+                "Run the physics simulation on the Live 3D tab and this "
+                "tab will show that run's recorded kills instead."
+                if _runner is None else
+                "This run recorded no immune kills, so there is no "
+                "interaction in it to draw."
+            )
+        )
     st.session_state["viz_interactions"] = interactions
-
-    # Network graph
-    fig = net_renderer.render_network(
-        cells, interactions,
-        layout=layout_mode,
-        title=f"Interaction Network ({len(interactions)} edges)",
+    st.session_state["viz_interactions_source"] = (
+        "engine" if _real_edges else "illustration"
     )
-    st.plotly_chart(fig, use_container_width=True)
+
+    # Network graph -- only for the generated interactions. A run's
+    # kills are drawn above, as the point events they are; sending them
+    # through here as well would put a second, empty figure under a
+    # title announcing edges that have no length.
+    if layout_mode is not None:
+        fig = net_renderer.render_network(
+            cells, interactions,
+            layout=layout_mode,
+            title=f"Interaction Network ({len(interactions)} edges)",
+        )
+        st.plotly_chart(fig, use_container_width=True)
+        # What the figure could not place. The title counts
+        # interactions, not drawn lines, and the two differ whenever an
+        # endpoint is not in the cell map. Saying so beats a plot that
+        # looks emptier than its title.
+        if net_renderer.dropped_edges:
+            st.caption(
+                f"{net_renderer.dropped_edges} of {len(interactions)} "
+                "edges are not drawn: one end is a cell that is not in "
+                "the frame, and this layout has no coordinate for it."
+                + (" The spatial layout can place them."
+                   if layout_mode != "spatial" else "")
+            )
 
     # Interaction type breakdown
     with st.expander("Interaction Statistics"):
+        if layout_mode is None:
+            st.caption(
+                "Counting the recorded kills. Every other interaction "
+                "type this renderer knows about is emitted by no "
+                "module, so it cannot appear here."
+            )
         type_counts = {}
         for inter in interactions:
             itype = inter.get("type", "unknown")
@@ -2637,11 +2925,23 @@ with tab_network:
                 cnt,
             )
 
-        strengths = [i.get("strength", 0.5) for i in interactions]
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Mean Strength", f"{np.mean(strengths):.3f}")
-        c2.metric("Max Strength", f"{np.max(strengths):.3f}")
-        c3.metric("Min Strength", f"{np.min(strengths):.3f}")
+        # Strength only where there is one. This panel used to read
+        # `i.get("strength", 0.5)` and print three decimals of it, so a
+        # recorded kill -- which carries no magnitude at all -- reported
+        # a mean, max and min strength of exactly 0.500.
+        strengths = [
+            i["strength"] for i in interactions if i.get("strength") is not None
+        ]
+        if strengths:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Mean Strength", f"{np.mean(strengths):.3f}")
+            c2.metric("Max Strength", f"{np.max(strengths):.3f}")
+            c3.metric("Min Strength", f"{np.min(strengths):.3f}")
+        else:
+            st.caption(
+                "No strength reported: the engine records that a kill "
+                "happened, not how hard it was."
+            )
 
     # Contact map
     st.divider()
@@ -3440,6 +3740,45 @@ with tab_export:
         st.write(f"**Available data:** {len(cells)} cells"
                  + (f", {len(fields)} fields" if fields else "")
                  + (f", {len(interactions)} interactions" if interactions else ""))
+
+        # Provenance, per dataset, before anything is written to a file.
+        #
+        # These three session keys are filled by three different tabs,
+        # each of which may hold a run or a generator, and the exporters
+        # write a .pdb / .gltf / .vtk / .csv with nothing in it that
+        # records which. A file leaves this page and is opened in PyMOL
+        # or Blender a week later with no way back to the tab that made
+        # it, so the one chance to say what it is, is here.
+        _SOURCE_WORDS = {
+            "engine": ("Engine output", "ok"),
+            "illustration": ("Illustration — generated, not simulated", "bad"),
+            "none": ("Empty", "bad"),
+        }
+        _provenance = [
+            ("Cells", st.session_state.get("viz_cells_source")),
+            ("Fields", st.session_state.get("viz_fields_source")) if fields else None,
+            ("Interactions", st.session_state.get("viz_interactions_source"))
+            if interactions else None,
+        ]
+        _rows = []
+        _any_fabricated = False
+        for entry in _provenance:
+            if entry is None:
+                continue
+            what, src = entry
+            word, verdict = _SOURCE_WORDS.get(
+                src, ("Not recorded — treat as generated", "bad"))
+            if verdict == "bad":
+                _any_fabricated = True
+            _rows.append(f"- **{what}:** {word}")
+        st.markdown("\n".join(_rows))
+        if _any_fabricated:
+            st.warning(
+                "At least one dataset below is generated rather than "
+                "simulated. An exported file carries no record of that, "
+                "so anything written from here must not be presented as "
+                "a simulation result."
+            )
 
         st.divider()
 

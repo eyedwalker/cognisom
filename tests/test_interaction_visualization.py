@@ -295,6 +295,9 @@ from cognisom.visualization import interaction_usd as iusd  # noqa: E402
 from cognisom.visualization.interaction_usd import (  # noqa: E402
     DEFAULT_STYLES, FrameMap, envelope_scale,
 )
+# The engine's own oxygen scale, so a test of "below the threshold"
+# cannot keep asserting a threshold the engine has moved off.
+from cognisom.modules.oxygen_scale import HYPOXIC_O2_LEVEL  # noqa: E402
 
 
 def test_frame_map_places_an_event_on_the_first_frame_at_or_after_it():
@@ -399,12 +402,42 @@ def test_invisible_ids_and_zero_scale_agree():
 
 
 def test_an_event_with_no_position_is_counted_not_drawn():
+    """A STYLED kind that happens to carry no coordinate.
+
+    This test used hypoxia as its example, which stopped being one on
+    2026-12-15: hypoxia is now declared undrawable BY DESIGN -- it is a
+    per-step census of the whole tissue, with no place to put a marker
+    -- and is routed to its own counter before the position is even
+    looked at. Counting it as "no_position" reported the same fact
+    twice and hid the distinction that matters: a kind nobody can place
+    because it has nowhere to be, versus one event of a placeable kind
+    that arrived without its coordinate.
+    """
     stage = _stage()
     fm = FrameMap([0.0, 0.2, 0.4])
-    ghost = VisualEvent(kind=KIND_HYPOXIA, event_type="hypoxia_detected",
+    ghost = VisualEvent(kind=KIND_DEATH, event_type="cell_died",
                         time=0.2, step=1, position=None, provenance="none")
     report = iusd.author_interaction_markers(stage, [ghost], fm)
     assert report["no_position"] == 1
+    assert report["drawn"] == {}
+
+
+def test_a_kind_declared_undrawable_is_reported_as_such_not_as_missing():
+    """Hypoxia, the kind the test above used to use.
+
+    It must land in its own bucket, not in `no_position` and not in
+    `unstyled`: those two mean "we would draw this if we could" and
+    "nobody has given this a style yet", and neither is true of a
+    tissue-wide census.
+    """
+    stage = _stage()
+    fm = FrameMap([0.0, 0.2, 0.4])
+    census = VisualEvent(kind=KIND_HYPOXIA, event_type="hypoxia_detected",
+                         time=0.2, step=1, position=None, provenance="none")
+    report = iusd.author_interaction_markers(stage, [census], fm)
+    assert report["styleless_by_design"] == {KIND_HYPOXIA: 1}
+    assert report["no_position"] == 0
+    assert report.get("unstyled", {}) == {}
     assert report["drawn"] == {}
 
 
@@ -501,9 +534,23 @@ def test_a_field_with_structure_is_drawn():
 
 
 def test_oxygen_colour_breaks_at_the_models_own_threshold():
+    """Sampled from the engine's threshold, not from a literal.
+
+    The samples used to be 0.04 ("below threshold") and 0.21
+    ("perfused"), which were only below and above the threshold this
+    module hard-coded at 0.05. The engine's own cutoff is 0.021, so
+    0.04 is ABOVE it and renders cool -- correctly. Deriving the
+    samples from HYPOXIC_O2_LEVEL means a future move of the threshold
+    cannot leave this test asserting the old one.
+    """
+    below = HYPOXIC_O2_LEVEL * 0.5
+    above = iusd.PERFUSED_O2
     anoxic = iusd.oxygen_color(0.0)
-    hypoxic = iusd.oxygen_color(0.04)
-    perfused = iusd.oxygen_color(0.21)
+    hypoxic = iusd.oxygen_color(below)
+    perfused = iusd.oxygen_color(above)
+    assert below < iusd.HYPOXIA_THRESHOLD < above, (
+        "the samples no longer straddle the threshold they are testing"
+    )
     assert hypoxic[0] > hypoxic[2]          # red dominates below threshold
     assert perfused[2] > perfused[0]        # blue-green above it
     assert anoxic[0] < hypoxic[0]           # darker the less there is

@@ -3,9 +3,20 @@
 Everything a viewer needs to *watch* a simulation rather than inspect
 its last frame: the cells, moving and dying on the frames they moved
 and died; the immune cells, patrolling; and, on the frame each one
-happened, the kills, divisions, deaths, recruitments and metastases the
-engine emitted -- drawn by :mod:`.interaction_usd` from the positions
-the events themselves carried.
+happened, the kills, divisions, deaths, transformations, recruitments,
+metastases and T-cell exhaustions the engine emitted -- drawn by
+:mod:`.interaction_usd` from the positions the events themselves
+carried.
+
+This sentence was false for recruitments and metastases from the day it
+was written until 2026-12-15: both kinds were recorded, both carried
+real coordinates, and neither had a ``MarkerStyle``, so every one was
+bucketed into ``report['unstyled']`` and silently dropped. The sentence
+is kept rather than softened because it described the right behaviour;
+what was missing was the behaviour. The one recorded kind still not
+drawn is ``hypoxia``, which has no coordinate to draw at -- see
+``interaction_usd.STYLELESS_BY_DESIGN``, and the halos that show it
+instead.
 
 Why a time-sampled cell cloud is new
 ------------------------------------
@@ -127,6 +138,10 @@ import numpy as np
 from cognisom.biousd.usd_writer import PROTOTYPE_GRID
 from cognisom.biousd.standard.api_schema import apply_api
 from cognisom.biousd.standard.profiles import write_claims
+from cognisom.modules.oxygen_scale import (
+    CAPILLARY_O2_LEVEL,
+    HYPOXIC_O2_LEVEL,
+)
 
 from .interaction_recorder import VisualEvent
 from .interaction_usd import (
@@ -145,15 +160,28 @@ PROTOTYPE_ROOT = "/World/Prototypes"
 CAMERA_PATH = "/World/Cameras/EventCam"
 
 # ── oxygen as brightness ──────────────────────────────────────────
-# Oxygen, as the engine carries it, is a VOLUME FRACTION: 0.21 is air
-# (~21 kPa, ~160 mmHg) and is the value every cell is seeded at, and
-# 0.05 is the engine's own hypoxia cutoff -- vascular_module's
-# "hypoxic (< 0.05) from 25 to 50 um". Those two are the ends of the
-# ramp, so the scale is FIXED and physiological: two runs shade the
-# same way and can be compared by eye. Stretching the ramp to each
-# run's own min and max would make every run look equally hypoxic.
-OXYGEN_FULL = 0.21
-OXYGEN_HYPOXIC = 0.05
+# Oxygen, as the engine carries it, is a VOLUME FRACTION. The ends of
+# this ramp are IMPORTED from oxygen_scale rather than retyped, because
+# both ends had drifted from the engine while the comment here asserted
+# they matched it:
+#
+#   bottom: was 0.05, described as "the engine's own hypoxia cutoff".
+#   _check_hypoxia has tested cell.oxygen < HYPOXIC_O2_LEVEL (0.021,
+#   10 mmHg) since 2026-12-13; 0.05 is 23.8 mmHg, which oxygen_scale
+#   records as "not hypoxia by any cited definition".
+#
+#   top: was 0.21, described as "the value every cell is seeded at".
+#   CellState.oxygen is seeded at CAPILLARY_O2_LEVEL (0.084, 40 mmHg),
+#   and no tissue cell can exceed the capillary wall it is fed through.
+#   MEASURED consequence: a healthy cell at 0.084 landed at 21% of the
+#   old ramp and rendered at 49% brightness, so well-perfused tissue was
+#   drawn half-dark and the ramp had no range left for real hypoxia.
+#
+# The scale stays FIXED and physiological -- two runs shade the same way
+# and can be compared by eye. Stretching it to each run's own min and max
+# would make every run look equally hypoxic.
+OXYGEN_FULL = CAPILLARY_O2_LEVEL
+OXYGEN_HYPOXIC = HYPOXIC_O2_LEVEL
 #: What a fully hypoxic cell keeps. Not 0 -- a black cell reads as
 #: absent, and the point is to show a gradient, not to delete a cell.
 OXYGEN_SHADE_FLOOR = 0.35
@@ -237,6 +265,25 @@ class RunWriteReport:
                 f"{self.events_recorded} events recorded, drawn: {drawn}"
                 + (f"; {skipped} not drawn (no position / past the last frame / "
                    f"duplicate of a kill)" if skipped else ""))
+        # An UNSTYLED kind is the one drop this caption used to omit, and
+        # the only one that means a mechanism is missing from the
+        # picture rather than tidied out of it. author_interaction_markers'
+        # own docstring says "silence about a dropped event is how
+        # 'nothing is visible' becomes indistinguishable from 'nothing
+        # happened'" -- and then this method, the only summary a user
+        # ever sees, summed four other categories and left this one out.
+        # Named per kind, with counts, because "3 not drawn" does not
+        # tell anyone that metastasis is what is absent.
+        unstyled = self.markers.get("unstyled", {})
+        if unstyled:
+            named = ", ".join(f"{k} {v}" for k, v in sorted(unstyled.items()))
+            text += (f"; NOT DRAWN for want of a marker style: {named}"
+                     " -- these are events the engine reported and this"
+                     " stage cannot show")
+        by_design = self.markers.get("styleless_by_design", {})
+        if by_design:
+            named = ", ".join(f"{k} {v}" for k, v in sorted(by_design.items()))
+            text += f"; not drawn by design: {named}"
         if self.appearance:
             shapes = ", ".join(
                 f"{key} {rec.get('prototype') or 'sphere'} {rec['diameter_um']:.1f} um "
@@ -605,7 +652,31 @@ def write_run(path: str, source: Any, *,
         fields = {"type": [_type_token(t) for t in (s.cell_types or [])],
                   "phase": [str(p) for p in (s.cell_phases or [])],
                   "oxygen": [float(o) for o in (s.cell_oxygen or [])],
-                  "age": [float(a) for a in (s.cell_age or [])]}
+                  "age": [float(a) for a in (s.cell_age or [])],
+                  # Recorded on every snapshot and, until 2026-12-15,
+                  # read by nothing in this package. mhc1 is the input
+                  # to the NK missing-self decision and the output of
+                  # IFN-gamma, and dht/ar_dependent are the whole
+                  # hormonal axis -- the subject of the product. A stage
+                  # that cannot carry them cannot show a treatment.
+                  #
+                  # getattr, like immune_polarization below: a snapshot
+                  # is duck-typed here, not required to be CellSnapshot.
+                  # A saved run from before these fields existed, and
+                  # every test fixture that builds its own snapshot
+                  # object, carries none of them -- and a bare
+                  # `s.cell_dht_nM` turned that into an AttributeError
+                  # that took down the whole exporter, and with it
+                  # seventeen RTX streamer tests, for a field none of
+                  # them was asking for.
+                  "mhc1": [float(m)
+                           for m in (getattr(s, "cell_mhc1", None) or [])],
+                  "dht_nM": [float(d)
+                             for d in (getattr(s, "cell_dht_nM", None) or [])],
+                  "ar_dependent": [
+                      bool(a)
+                      for a in (getattr(s, "cell_ar_dependent", None) or [])
+                  ]}
         fields = {k: v for k, v in fields.items() if len(v) == len(ids)}
         cell_frames.append((ids, s.cell_positions, fields))
     cells = _Timeline(cell_frames)
@@ -685,6 +756,31 @@ def write_run(path: str, source: Any, *,
             extra["bio:cell:age"] = (
                 Sdf.ValueTypeNames.FloatArray,
                 [Vt.FloatArray([float(v or 0.0) for v in row]) for row in cells.fields["age"]])
+        # bio:cell:mhc1 is DECLARED by the BioCellAPI schema this writer
+        # applies, and was never authored -- HasAuthoredValue() was False
+        # on both instancers of every stage this module has ever written,
+        # so a conformance check passed on a schema fallback while the
+        # quantity a T cell and an NK cell both read was absent.
+        if "mhc1" in cells.fields:
+            extra["bio:cell:mhc1"] = (
+                Sdf.ValueTypeNames.FloatArray,
+                [Vt.FloatArray([float(v if v is not None else 1.0) for v in row])
+                 for row in cells.fields["mhc1"]])
+        # The hormonal axis. Authored as two primvars rather than one
+        # combined score because they answer different questions and a
+        # product of them would hide which: dht_nM is how much androgen
+        # signal reached this cell, ar_dependent is whether that cell's
+        # fate turns on it at all.
+        if "dht_nM" in cells.fields:
+            extra["cognisom:cell:dhtNanomolar"] = (
+                Sdf.ValueTypeNames.FloatArray,
+                [Vt.FloatArray([float(v if v is not None else 0.0) for v in row])
+                 for row in cells.fields["dht_nM"]])
+        if "ar_dependent" in cells.fields:
+            extra["cognisom:cell:androgenDependent"] = (
+                Sdf.ValueTypeNames.BoolArray,
+                [Vt.BoolArray([bool(v) for v in row])
+                 for row in cells.fields["ar_dependent"]])
         if "oxygen" in cells.fields:
             extra["cognisom:cell:oxygen"] = (
                 Sdf.ValueTypeNames.FloatArray,
