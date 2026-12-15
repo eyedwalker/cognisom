@@ -339,7 +339,17 @@ class CellPopulationRenderer:
 
     @staticmethod
     def generate_demo_cells(n_normal=60, n_cancer=20, n_immune=10, seed=42):
-        """Generate demo cell data for testing the renderer."""
+        """INVENTED cells, for exercising the renderer. Not a run.
+
+        Positions, types, cycle phases and per-cell metabolic state all
+        come from a seeded generator. No module produced any of it.
+
+        ANY CALLER THAT DISPLAYS THIS MUST SAY SO ON THE SAME SCREEN.
+        For a run's cells use
+        ``EngineRunner.get_inspection_history()``, whose frames carry
+        the recorded per-cell state -- and NaN, not a flattering
+        default, wherever a quantity was not modelled.
+        """
         rng = np.random.default_rng(seed)
         cells = []
 
