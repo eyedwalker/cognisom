@@ -85,7 +85,13 @@ def _slab_immune(total: int = SLAB_IMMUNE_TOTAL) -> Dict[str, Any]:
 
 SCENARIOS = {
     "Baseline": {
-        "desc": "Normal tissue with a small tumor seed. All 9 modules active.",
+        # No module count here. A scenario sets per-module PARAMETERS; it
+        # does not decide which modules run -- the caller's
+        # `modules_enabled` does, and it replaces the defaults wholesale.
+        # So "All 9 modules active" was a claim this table is in no
+        # position to make, and on the 3D page it was rendered directly
+        # above a dict that switched five of them off.
+        "desc": "Normal tissue with a small tumor seed.",
         "cellular": {"n_normal_cells": 80, "n_cancer_cells": 10},
         "immune": {"n_t_cells": 12, "n_nk_cells": 8, "n_macrophages": 6},
         "vascular": {"n_capillaries": 8},
@@ -589,6 +595,20 @@ class CellSnapshot:
     cell_glucose: list = field(default_factory=list)
     cell_atp: list = field(default_factory=list)
     cell_age: list = field(default_factory=list)
+    #: Tissue dihydrotestosterone at each cell, nM, in cell_ids order.
+    #: Set from the testosterone field, so it varies with distance from a
+    #: capillary, and it is the quantity castration and enzalutamide act
+    #: on. EMPTY when no cell had an androgen signal reaching it -- the
+    #: AR module off, or the testosterone field absent -- because
+    #: `dht_nM` then holds its birth default on every cell and a flat
+    #: constant drawn as a per-cell measurement is worse than no channel
+    #: at all. Checked against `testosterone_nM`, which is what
+    #: `_update_androgen` itself gates on.
+    cell_dht_nM: list = field(default_factory=list)
+    #: Whether each cell's fate actually depends on that androgen signal.
+    #: Without it a DHT map says nothing about outcome: a cell that is
+    #: not ar_dependent can sit at zero DHT and divide regardless.
+    cell_ar_dependent: list = field(default_factory=list)
 
     immune_positions: np.ndarray = None  # (M, 3)
     immune_types: list = field(default_factory=list)       # 'T_cell' | 'NK_cell' | 'macrophage'
@@ -1348,6 +1368,42 @@ class EngineRunner:
                 snap.cell_glucose = [float(c.glucose) for c in alive]
                 snap.cell_atp = [float(c.atp) for c in alive]
                 snap.cell_age = [float(c.age) for c in alive]
+                # The hormonal axis, per cell. This engine's subject is a
+                # drug acting on prostate tissue, and until now no
+                # per-cell quantity from that axis was recorded at all --
+                # so two runs under different treatment arms produced
+                # stages that differed only in how many cells were left.
+                #
+                # dht_nM is the one worth drawing: it is set by the
+                # testosterone field, which is one of the three signals
+                # anything actually reads, so it varies cell to cell with
+                # distance from a capillary and it is what castration and
+                # enzalutamide move. ar_dependent is the per-cell gate
+                # that decides whether moving it changes that cell's
+                # fate, so the two are only informative together.
+                # ONLY WHEN THE SIGNAL WAS ACTUALLY DRIVEN.
+                #
+                # `cell.dht_nM` defaults to TISSUE_DHT_REFERENCE_NM and
+                # `_update_androgen` returns early when
+                # `cell.testosterone_nM is None` (cellular_module.py), so
+                # with ar_signaling or spatial off every cell keeps that
+                # default. Recording it regardless put a FLAT CONSTANT on
+                # the stage as a per-cell measurement, with nothing on
+                # the prim to say so -- the same shape of defect as the
+                # fabricated field surfaces this branch removed, one
+                # layer down.
+                #
+                # A cell whose testosterone is None has no androgen
+                # signal reaching it, which is a real state and not a
+                # missing reading; the whole list is left EMPTY in that
+                # case, which is what CellSnapshot.cell_dht_nM's own
+                # docstring has always promised and what the writer's
+                # `len(v) == len(ids)` guard then drops.
+                if any(getattr(c, "testosterone_nM", None) is not None
+                       for c in alive):
+                    snap.cell_dht_nM = [float(c.dht_nM) for c in alive]
+                    snap.cell_ar_dependent = [
+                        bool(c.ar_dependent) for c in alive]
 
         # Immune
         immune = mods.get("immune")
@@ -1406,7 +1462,7 @@ class EngineRunner:
             def _at(seq, i, default=0.0):
                 return seq[i] if i < len(seq) else default
 
-            cells = [
+            tissue = [
                 {
                     "cell_id": snap.cell_ids[i],
                     "position": tuple(float(v) for v in snap.cell_positions[i]),
@@ -1419,24 +1475,106 @@ class EngineRunner:
                     "atp": float(_at(snap.cell_atp, i)),
                     "age": float(_at(snap.cell_age, i)),
                     "mhc1_expression": float(_at(snap.cell_mhc1, i)),
+                    "compartment": "tissue",
                 }
                 for i in range(n)
             ]
 
+            # The means and the counts are over TISSUE cells, computed
+            # before the immune cells are added. "mean_oxygen" has always
+            # meant the tissue's oxygen and still does; an immune cell has
+            # no modelled oxygen, so including it would move the number
+            # without changing what it is supposed to measure.
             def _mean(key):
-                vals = [c[key] for c in cells]
+                vals = [c[key] for c in tissue]
                 return float(sum(vals) / len(vals)) if vals else 0.0
+
+            n_alive = len(tissue)
+            n_cancer = sum(1 for c in tissue if c["cell_type"] == "cancer")
+            n_normal = sum(1 for c in tissue if c["cell_type"] == "normal")
+            means = (_mean("oxygen"), _mean("glucose"), _mean("atp"))
+
+            # ── the immune cells, which used to reach no 3D view ──────
+            # Every snapshot records immune_positions/types/ids, and this
+            # method read none of them: it built its list from snap.cell_*
+            # alone and then reported n_immune from snap.immune_types
+            # beside it. So on "From Simulation State" the metric said
+            # there were immune cells and the picture contained none --
+            # the T cells, NK cells and macrophages doing the killing
+            # were the one population a viewer could not see.
+            #
+            # Quantities an immune cell does not have are NaN, not a
+            # default. The convention is cell_renderer's own, set for
+            # mhc1: "the old default was 1.0, which is the most
+            # flattering reading available for a cell whose presentation
+            # was never modelled". A zero here would be the opposite
+            # error and just as false -- an immune cell is not a cell
+            # with no oxygen, it is a cell whose oxygen this engine does
+            # not track. NaN serialises to null and Plotly leaves the
+            # marker off the colourscale instead of placing it at an end.
+            immune: List[Dict[str, Any]] = []
+            positions = snap.immune_positions
+            if positions is not None and len(positions) > 0:
+                unknown = float("nan")
+                for j in range(len(positions)):
+                    immune.append({
+                        # NAMESPACED. CellularModule.next_cell_id and
+                        # ImmuneModule.next_immune_id BOTH start at 0 and
+                        # count independently, so a raw immune id
+                        # collides with a tissue id -- measured on a 1 h
+                        # Baseline run: 2118 rows, 2057 unique ids, 61
+                        # duplicates, i.e. every immune cell. Merging the
+                        # two populations into one list keyed by that id
+                        # made the Scientific Inspector's picker
+                        # (`next(c for c in frame_cells if c["cell_id"]
+                        # == picked_id)`) return the TISSUE cell: filter
+                        # to T_cell, pick id 3, and you read normal cell
+                        # 3's phase, oxygen, ATP and history. The network
+                        # tab's `{c["cell_id"]: c}` dropped 61 tissue
+                        # cells the same way.
+                        #
+                        # The id is kept in `immune_id` so a consumer that
+                        # needs to join back to the engine still can.
+                        "cell_id": f"immune_{_at(snap.immune_ids, j, j)}",
+                        "immune_id": _at(snap.immune_ids, j, j),
+                        "position": tuple(float(v) for v in positions[j]),
+                        # Lowercased. CELL_TYPE_COLORS (cell_renderer.py)
+                        # and the PDB element/resname maps (exporters.py)
+                        # key on 't_cell' / 'nk_cell', while the engine
+                        # says 'T_cell' / 'NK_cell' -- so the immune cells
+                        # this made visible rendered in the "unknown" grey
+                        # and exported as UNK, indistinguishable from a
+                        # normal cell. `cell_type_engine` keeps the
+                        # engine's own spelling.
+                        "cell_type": str(
+                            _at(snap.immune_types, j, "immune")).lower(),
+                        "cell_type_engine": _at(
+                            snap.immune_types, j, "immune"),
+                        "phase": "not modelled",
+                        "alive": True,
+                        "oxygen": unknown,
+                        "glucose": unknown,
+                        "atp": unknown,
+                        "age": unknown,
+                        "mhc1_expression": unknown,
+                        "compartment": "immune",
+                        # Recorded per immune cell and, before this, read
+                        # by nothing outside the USD writer.
+                        "activated": bool(_at(snap.immune_activated, j, False)),
+                        "polarization": float(
+                            _at(snap.immune_polarization, j, 0.0) or 0.0),
+                    })
 
             frames.append({
                 "time": float(snap.time),
-                "cells": cells,
-                "n_alive": len(cells),
-                "n_cancer": sum(1 for c in cells if c["cell_type"] == "cancer"),
+                "cells": tissue + immune,
+                "n_alive": n_alive,
+                "n_cancer": n_cancer,
                 "n_immune": len(snap.immune_types),
-                "n_normal": sum(1 for c in cells if c["cell_type"] == "normal"),
-                "mean_oxygen": _mean("oxygen"),
-                "mean_glucose": _mean("glucose"),
-                "mean_atp": _mean("atp"),
+                "n_normal": n_normal,
+                "mean_oxygen": means[0],
+                "mean_glucose": means[1],
+                "mean_atp": means[2],
             })
         return frames
 
@@ -1616,6 +1754,128 @@ class EngineRunner:
         if self.engine:
             return self.engine.get_state()
         return {}
+
+    def get_field_grids(self) -> Dict[str, Any]:
+        """The spatial module's concentration grids, as they stand now.
+
+        Returns ``{}`` when the spatial module did not run -- which is a
+        real answer, not a failure, and the caller must say so rather
+        than substituting a shape of the right size.
+
+        WHY THIS EXISTS. ``SpatialModule`` has held a real 3D
+        ``np.ndarray`` per field since it was written
+        (``SpatialField.concentration``), and the dashboard's field
+        viewer never asked for one: page 12's "3D Concentration Fields"
+        tab called ``SpatialFieldRenderer.generate_demo_fields()``
+        unconditionally -- a seeded RNG over an analytic radial formula
+        -- and labelled the result nothing at all. It even offered a
+        "VEGF" field, which is not one of the engine's signals. A viewer
+        that cannot reach the data it depicts is the gap this closes.
+
+        The grids are COPIES. The solver writes in place each step, and
+        a view handed to Streamlit would change under a session that
+        merely reran.
+
+        ``units`` names what a number on each grid means, for the two
+        fields this repo has committed to a scale for. A field whose
+        units nothing in the repo states is reported as
+        ``'not stated'`` rather than given a plausible one here.
+        """
+        if self.engine is None:
+            return {}
+        spatial = self.engine.modules.get("spatial")
+        fields = getattr(spatial, "fields", None) or {}
+        if not fields:
+            return {}
+
+        #: Only what the repo sources. oxygen is the dimensionless level
+        #: cognisom/modules/oxygen_scale.py owns the anchor for;
+        #: testosterone is nM, which is what ARSignalingModule reads and
+        #: what the three verified anchors are quoted in. glucose,
+        #: lactate, cytokine and ifn_gamma have no unit asserted anywhere
+        #: in the modules engine, and inventing one here would be the
+        #: same class of mistake as the fabricated fields.
+        units = {
+            "oxygen": "dimensionless level (x476.19 = mmHg)",
+            "testosterone": "nM",
+        }
+        return {
+            "grids": {
+                name: np.array(f.concentration, dtype=float, copy=True)
+                for name, f in fields.items()
+            },
+            "units": {name: units.get(name, "not stated") for name in fields},
+            "resolution_um": float(getattr(spatial, "resolution", 0.0)),
+            "time": float(self.engine.time),
+        }
+
+    def get_kill_interactions(self) -> List[Dict[str, Any]]:
+        """Recorded immune kills as network edges: killer -> target.
+
+        Killing is the ONLY cell-to-cell interaction this engine records
+        with both ends identified, so it is the only edge type that can
+        be drawn from a run. The network renderer's palette also names
+        paracrine, juxtacrine, exosome, chemotaxis and inhibition; none
+        of those is emitted by any module, and a viewer that mixes them
+        in from a random number generator is showing five parts fiction
+        to one part result.
+
+        ``strength`` is deliberately absent. The recorder does not carry
+        a magnitude for a kill, and the renderer's line width would
+        happily render an invented one as a measurement.
+
+        THE TWO ENDS ARE THE SAME POINT. ``chase_displacement`` caps a
+        chase step at the remaining distance -- deliberately, so a cell
+        closes on its target instead of oscillating across it -- so a
+        killer that comes inside its 5 um kill radius in one step lands
+        exactly on the target it then fires on. MEASURED 2026-12-15, 6 h
+        Immunotherapy run: 7 kills, killer-target separation 0.000000 um
+        for all 7, to machine precision. An edge drawn between these two
+        ids therefore has zero length and renders as nothing. The caller
+        wanting a picture should draw the POSITIONS as points: a kill is
+        a point event in this engine, and the ids are what says who did
+        it to whom, not where.
+
+        Deduped: a T-cell kill emits both ``cancer_killed`` and
+        ``cell_killed_by_tcell`` and the map sends both to the kill
+        kind, so without this one kill becomes two identical edges and
+        the edge count overstates the run.
+        """
+        from cognisom.visualization.interaction_recorder import (
+            dedupe_kill_events,
+        )
+        rec = getattr(self, "recorder", None)
+        events = dedupe_kill_events(list(getattr(rec, "events", None) or []))
+        edges: List[Dict[str, Any]] = []
+        for ev in events:
+            if ev.kind != "kill":
+                continue
+            if ev.cell_id is None or ev.partner_id is None:
+                continue
+            edges.append({
+                "source": int(ev.partner_id),   # the killer
+                "target": int(ev.cell_id),      # the cell that died
+                "type": "killing",
+                "time": float(ev.time),
+                "step": int(ev.step),
+                "label": ev.label,
+                # The coordinates the recorder holds, so an edge can be
+                # drawn at all. A killed cell is gone from every later
+                # frame and its killer has moved on, so a network that
+                # could only look its endpoints up in the current cell
+                # list would silently drop nearly every real kill while
+                # reporting the full count. `position` is the TARGET's,
+                # from the kill payload; `partner_position` is the
+                # killer's, resolved inside the event callback in the
+                # same step. Both are provenance-stamped on the event.
+                "source_position": (
+                    list(ev.partner_position) if ev.partner_position else None
+                ),
+                "target_position": (
+                    list(ev.position) if ev.position else None
+                ),
+            })
+        return edges
 
     def get_event_summary(self) -> Dict[str, int]:
         """Count events by type."""

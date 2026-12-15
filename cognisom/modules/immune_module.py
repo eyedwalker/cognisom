@@ -2069,6 +2069,16 @@ class ImmuneModule(SimulationModule):
                     'target_id': immune_cell.target_cell_id,
                     'peptide': pres.peptide.sequence,
                     'mutation': pres.peptide.mutation_label,
+                    # The exhausted T cell's own coordinate, read HERE
+                    # rather than looked up later: InteractionRecorder
+                    # copies the payload's position and never resolves
+                    # one after the fact, because a cell's current
+                    # position is the wrong answer for something that
+                    # happened forty frames ago. Without this the event
+                    # was recorded with position=None and no marker
+                    # could ever be placed for it, whatever style it was
+                    # given.
+                    'position': immune_cell.position.tolist(),
                 },
             )
 

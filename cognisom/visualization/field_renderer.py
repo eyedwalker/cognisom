@@ -227,7 +227,26 @@ class SpatialFieldRenderer:
 
     @staticmethod
     def generate_demo_fields(grid_size=(50, 50, 30), seed=42):
-        """Generate demo concentration fields for testing."""
+        """Four INVENTED fields, for exercising the viewer. Not a run.
+
+        An analytic function of the radius plus Gaussian noise from a
+        seeded generator. Nothing here is solved, diffused, consumed or
+        emitted: there is no cell, no vessel and no transport, and the
+        key names are not even the engine's -- it carries ``oxygen``,
+        ``glucose``, ``cytokine``, ``testosterone``, ``lactate`` and
+        ``ifn_gamma``, and no VEGF field at all. VEGF below is
+        ``5.0 * (1 - oxygen / 0.21)``, an algebraic restatement of the
+        oxygen array under a different name.
+
+        ANY CALLER THAT DISPLAYS THIS MUST SAY SO ON THE SAME SCREEN.
+        Page 12's "3D Concentration Fields" tab called this
+        unconditionally and labelled the result nothing, which is how a
+        radial formula came to be shown as the output of a tumour
+        oxygen solver. For a run's real grids use
+        ``EngineRunner.get_field_grids()``; it returns ``{}`` rather
+        than a substitute when the spatial module did not run.
+        ``tests/test_visual_data_provenance.py`` holds the rule.
+        """
         rng = np.random.default_rng(seed)
         nx, ny, nz = grid_size
 

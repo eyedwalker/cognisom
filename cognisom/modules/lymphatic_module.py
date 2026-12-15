@@ -210,7 +210,16 @@ class LymphaticModule(SimulationModule):
                     'immune_id': immune_id,
                     'immune_type': immune_cell.cell_type,
                     'vessel_id': vessel.vessel_id,
-                    'destination': 'lymph_node'
+                    'destination': 'lymph_node',
+                    # Where the cell was when it egressed. The sibling
+                    # emitter in immune_module already carries one; this
+                    # one did not, so half of all recruitment events
+                    # were unplaceable even once the kind had a style.
+                    # in_blood is set just above, but it does not move
+                    # the cell -- position is still the tissue
+                    # coordinate it left from, which is the only place a
+                    # marker for this event could honestly go.
+                    'position': immune_cell.position.tolist(),
                 })
 
     def _nearest_vessel(self, position) -> Optional[LymphaticVessel]:

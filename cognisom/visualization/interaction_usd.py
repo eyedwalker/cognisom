@@ -80,9 +80,16 @@ try:
 except ImportError:  # pragma: no cover - exercised on machines without usd-core
     USD_AVAILABLE = False
 
+from ..modules.oxygen_scale import (
+    CAPILLARY_O2_LEVEL,
+    HYPOXIC_O2_LEVEL,
+)
 from .interaction_recorder import (
     IMMUNE_KILL_DEATH_CAUSES,
     KIND_ACTIVATION,
+    KIND_EXHAUSTION,
+    KIND_METASTASIS,
+    KIND_RECRUITMENT,
     dedupe_kill_events,
     KIND_DEATH,
     KIND_DIVISION,
@@ -91,14 +98,30 @@ from .interaction_recorder import (
     VisualEvent,
 )
 
-#: Oxygen level below which VascularModule calls a cell hypoxic
-#: (vascular_module._check_hypoxia: ``cell.oxygen < 0.05``). Used as the
-#: break point of the field colour ramp so the picture and the model
-#: agree on what "hypoxic" means.
-HYPOXIA_THRESHOLD = 0.05
+#: Oxygen level below which VascularModule calls a cell hypoxic. IMPORTED
+#: rather than retyped, because retyping it is exactly how this drifted:
+#: the constant here was 0.05 with a comment asserting it mirrored
+#: ``vascular_module._check_hypoxia: cell.oxygen < 0.05``. That literal
+#: was retired on 2026-12-13 for HYPOXIC_O2_LEVEL (10 mmHg, the HP10 of
+#: Movsas and Milosevic), and _check_hypoxia has tested against the new
+#: one ever since -- so the picture halo'd every cell from 10 to 23.8
+#: mmHg as hypoxic while the model counted none of them, and the comment
+#: claiming the two agreed was the reason nobody looked.
+#:
+#: A number that must equal another number is an import, not a literal.
+HYPOXIA_THRESHOLD = HYPOXIC_O2_LEVEL
 
-#: Arterial oxygen, the top of the ramp (VascularModule.arterial_O2).
-ARTERIAL_O2 = 0.21
+#: The top of the oxygen ramp: what a cell BESIDE A CAPILLARY actually
+#: has, not what arterial blood has. The ramp used to top out at the
+#: arterial 0.21, which no tissue cell in this engine ever reaches --
+#: CellState.oxygen is seeded at CAPILLARY_O2_LEVEL (40 mmHg) and
+#: delivery cannot exceed the capillary wall it comes through. The
+#: consequence was measurable rather than cosmetic: a perfectly
+#: well-perfused cell sat at (0.084-0.05)/(0.21-0.05) = 21% of the ramp
+#: and rendered at 49% brightness, so the shipped picture showed healthy
+#: tissue as half-suffocated and had no brightness left to distinguish
+#: it from tissue that genuinely was.
+PERFUSED_O2 = CAPILLARY_O2_LEVEL
 
 
 @dataclass(frozen=True)
@@ -165,6 +188,61 @@ DEFAULT_STYLES: Dict[str, MarkerStyle] = {
         shape="cube", color=(0.85, 0.30, 0.95),
         label="Normal cell transformed", lifetime_frames=6,
         peak_radius=7.0, envelope="burst",
+    ),
+    # ── the three that were recorded and never drawn ──────────────
+    # Each of these kinds was mapped by the recorder, subscribed by the
+    # runner and emitted by a module, and then silently bucketed into
+    # report['unstyled'] because DEFAULT_STYLES had no entry -- so
+    # write_run's own docstring promised "recruitments and metastases"
+    # that no stage has ever contained.
+    KIND_RECRUITMENT: MarkerStyle(
+        # Green, and the only green in the vocabulary: an immune cell
+        # ARRIVING is the one event here that is good news for the host,
+        # and it must not be mistaken for the amber of one already
+        # engaged. A cone like activation, because both are "an immune
+        # cell did something", with hue carrying which.
+        shape="cone", color=(0.16, 0.80, 0.52),
+        label="Immune cell recruited", lifetime_frames=4,
+        peak_radius=6.0, envelope="flash",
+    ),
+    KIND_METASTASIS: MarkerStyle(
+        # The blue page 3 already draws lymphatic vessels in (#2196f3),
+        # so the glyph and the vessel it left through are the same
+        # colour. 'collapse' is the documented envelope for "a cell
+        # going away", which is literally what this event is: the
+        # lymphatic module calls depart_cell immediately after emitting.
+        shape="disc", color=(0.13, 0.59, 0.95),
+        label="Cancer cell left by a lymphatic", lifetime_frames=8,
+        peak_radius=7.5, envelope="collapse",
+    ),
+    KIND_EXHAUSTION: MarkerStyle(
+        # Deliberately dull and deliberately a cone: it is an immune
+        # event (cone) whose content is a T cell ceasing to be one
+        # (desaturated slate, collapsing). A bright glyph here would
+        # read as an achievement.
+        shape="cone", color=(0.42, 0.44, 0.58),
+        label="T cell exhausted", lifetime_frames=5,
+        peak_radius=5.5, envelope="collapse",
+    ),
+}
+
+#: Recorded kinds that are deliberately NOT in DEFAULT_STYLES, with the
+#: reason, so "no style" stops being indistinguishable from "nobody got
+#: round to it". ``author_interaction_markers`` reports a drop against
+#: this set separately from a genuinely unstyled kind.
+#:
+#: KIND_HYPOXIA is the only member and it is not an oversight: the
+#: vascular module emits hypoxia_detected once per step carrying
+#: ``n_hypoxic_cells`` and a severity word and NO coordinate, because it
+#: is a census of the whole tissue rather than something that happened
+#: at a place. There is nowhere to put a marker. The cells that census
+#: counts ARE drawn -- ``author_cell_oxygen`` gives every one of them a
+#: dark-red halo on the frame it crosses the threshold -- so the
+#: mechanism is represented, by the layer that can represent it.
+STYLELESS_BY_DESIGN: Dict[str, str] = {
+    "hypoxia": (
+        "a per-step census with no coordinate; the hypoxic cells "
+        "themselves are drawn as halos by author_cell_oxygen"
     ),
 }
 
@@ -371,6 +449,13 @@ def author_interaction_markers(
         "drawn": {}, "no_position": 0, "after_last_frame": 0,
         "unstyled": {}, "suppressed_duplicate_death": 0,
         "suppressed_duplicate_kill": 0,
+        # Kept apart from "unstyled" on purpose. An unstyled kind is a
+        # gap -- something the engine reported that this writer cannot
+        # draw. A styleless-by-design kind is a decision, with its reason
+        # in STYLELESS_BY_DESIGN. Summing them together is how four
+        # recorded mechanisms stayed invisible behind one number that
+        # looked like housekeeping.
+        "styleless_by_design": {},
     }
 
     # One kill is one cross. A T-cell kill is emitted as BOTH
@@ -389,10 +474,18 @@ def author_interaction_markers(
 
     by_kind: Dict[str, List[Tuple[int, VisualEvent]]] = {}
     for ev in events:
+        if ev.kind in STYLELESS_BY_DESIGN and ev.kind not in styles:
+            # Checked FIRST, and before the position test, because the
+            # reason this kind is not drawn is the decision recorded in
+            # STYLELESS_BY_DESIGN -- not the missing coordinate, which is
+            # a consequence of the same fact. Reporting it as
+            # "no_position" states a true thing that misleads.
+            report["styleless_by_design"][ev.kind] = (
+                report["styleless_by_design"].get(ev.kind, 0) + 1)
+            continue
         if ev.position is None:
-            # hypoxia_detected and anything else that carried no
-            # coordinates. Counted, never placed -- checked BEFORE the
-            # style lookup so the report names the real reason.
+            # Counted, never placed -- checked BEFORE the style lookup so
+            # the report names the real reason.
             report["no_position"] += 1
             continue
         if ev.kind not in styles:
@@ -560,7 +653,7 @@ def author_engagement_bonds(
 
 def oxygen_color(value: float,
                  hypoxia_threshold: float = HYPOXIA_THRESHOLD,
-                 arterial: float = ARTERIAL_O2) -> Tuple[float, float, float]:
+                 perfused: float = PERFUSED_O2) -> Tuple[float, float, float]:
     """Map an oxygen concentration to a colour.
 
     Two bands with a hard break at the hypoxia threshold, so the eye
@@ -572,7 +665,7 @@ def oxygen_color(value: float,
     if v < hypoxia_threshold:
         u = 0.0 if hypoxia_threshold <= 0 else max(0.0, v / hypoxia_threshold)
         return (0.18 + 0.62 * u, 0.02 + 0.06 * u, 0.04 + 0.06 * u)
-    span = max(1e-9, arterial - hypoxia_threshold)
+    span = max(1e-9, perfused - hypoxia_threshold)
     u = min(1.0, (v - hypoxia_threshold) / span)
     return (0.02 + 0.02 * u, 0.14 + 0.32 * u, 0.20 + 0.40 * u)
 
@@ -593,7 +686,7 @@ def author_oxygen_slice(
     slice_k: Optional[int] = None,
     path: str = "/World/Fields/OxygenSlice",
     hypoxia_threshold: float = HYPOXIA_THRESHOLD,
-    arterial: float = ARTERIAL_O2,
+    perfused: float = PERFUSED_O2,
     min_range: float = 1e-3,
 ) -> Dict[str, Any]:
     """The SOLVED spatial oxygen field as a coloured, animated plane.
@@ -691,7 +784,7 @@ def author_oxygen_slice(
         plane = _slice_values(np.asarray(field_frames[idx][1]), slice_k)
         color_pv.Set(Vt.Vec3fArray([
             Gf.Vec3f(*oxygen_color(float(plane[i, j]), hypoxia_threshold,
-                                   arterial))
+                                   perfused))
             for j in range(ny) for i in range(nx)]), frame)
         authored += 1
 
@@ -740,7 +833,7 @@ def author_cell_oxygen(
     disc_radius: float = 7.0,
     halo_radius: float = 9.0,
     hypoxia_threshold: float = HYPOXIA_THRESHOLD,
-    arterial: float = ARTERIAL_O2,
+    perfused: float = PERFUSED_O2,
     draw_shadows: bool = True,
     draw_halos: bool = True,
 ) -> Dict[str, Any]:
@@ -820,7 +913,7 @@ def author_cell_oxygen(
                 + [Gf.Vec3f(0.0, 0.0, float(z_plane))] * (n_max - n)), frame)
             inv_attr.Set(Vt.Int64Array(list(range(n, n_max))), frame)
             col_pv.Set(Vt.Vec3fArray(
-                [Gf.Vec3f(*oxygen_color(float(v), hypoxia_threshold, arterial))
+                [Gf.Vec3f(*oxygen_color(float(v), hypoxia_threshold, perfused))
                  for v in oxy]
                 + [Gf.Vec3f(0.0, 0.0, 0.0)] * (n_max - n)), frame)
         pi.GetPrim().SetMetadata(

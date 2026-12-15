@@ -31,6 +31,13 @@ class InteractionNetworkRenderer:
         "inhibition": "#607D8B",
     }
 
+    def __init__(self):
+        #: Edges the last render could not place, because neither the
+        #: cell map nor the edge itself carried a coordinate for one of
+        #: its ends. A viewer that reports an edge count must report
+        #: this beside it, or it claims to have drawn edges it did not.
+        self.dropped_edges = 0
+
     def render_network(
         self,
         cells: List[Dict[str, Any]],
@@ -42,12 +49,20 @@ class InteractionNetworkRenderer:
 
         Args:
             cells: List of cell dicts with 'cell_id', 'position', 'cell_type'.
-            interactions: List of dicts with 'source', 'target', 'type', 'strength'.
+            interactions: List of dicts with 'source', 'target' and 'type'.
+                'strength' is OPTIONAL: an interaction the engine records
+                without a magnitude -- an immune kill is the only one it
+                records at all -- leaves it out, and then no number is
+                drawn or printed for it. 'source_position' and
+                'target_position' are also optional, and let the spatial
+                layout place an edge whose endpoint is no longer in
+                ``cells`` (a killed cell is in no later frame).
             layout: 'spatial' (use real 3D positions) or 'force' (spring layout).
             title: Plot title.
 
         Returns:
-            Plotly Figure.
+            Plotly Figure. ``self.dropped_edges`` then holds how many
+            interactions could not be placed.
         """
         if not cells:
             fig = go.Figure()
@@ -67,25 +82,42 @@ class InteractionNetworkRenderer:
         fig = go.Figure()
 
         # Draw edges first (behind nodes)
+        self.dropped_edges = 0
         for inter in interactions:
             src = cell_map.get(inter["source"])
             tgt = cell_map.get(inter["target"])
-            if not src or not tgt:
+            # An endpoint the current cell list does not hold, but the
+            # edge itself does. A recorded immune kill has exactly that
+            # shape: the cell that died is gone from every later frame
+            # and its killer has moved on, so looking both ends up in
+            # the cell map drops the whole real network while the
+            # caller's count says otherwise. `dropped_edges` records
+            # what still could not be placed, so a viewer can say so
+            # instead of quietly drawing fewer edges than it claims.
+            sp = (src or {}).get("position") or inter.get("source_position")
+            tp = (tgt or {}).get("position") or inter.get("target_position")
+            if sp is None or tp is None:
+                self.dropped_edges += 1
                 continue
 
-            sp = src["position"]
-            tp = tgt["position"]
             itype = inter.get("type", "paracrine")
-            strength = inter.get("strength", 0.5)
+            # Absent is not 0.5. A kill carries no magnitude, and the
+            # old default printed "(0.50)" into the hover text of every
+            # edge that had none -- an invented number in the place a
+            # measurement would be.
+            strength = inter.get("strength")
             color = self.EDGE_COLORS.get(itype, "#999999")
+            width = 2 if strength is None else max(1, strength * 4)
+            measure = "" if strength is None else f" ({strength:.2f})"
 
             fig.add_trace(go.Scatter3d(
                 x=[sp[0], tp[0]], y=[sp[1], tp[1]], z=[sp[2], tp[2]],
                 mode="lines",
-                line=dict(color=color, width=max(1, strength * 4)),
+                line=dict(color=color, width=width),
                 showlegend=False,
                 hoverinfo="text",
-                text=f"{itype}: {inter['source']} -> {inter['target']} ({strength:.2f})",
+                text=(f"{itype}: {inter['source']} -> "
+                      f"{inter['target']}{measure}"),
             ))
 
         # Draw nodes
@@ -152,20 +184,28 @@ class InteractionNetworkRenderer:
         fig = go.Figure()
 
         # Edges
+        self.dropped_edges = 0
         for inter in interactions:
             si = id_to_idx.get(inter["source"])
             ti = id_to_idx.get(inter["target"])
             if si is None or ti is None:
+                # Unlike the spatial layout, this one cannot fall back
+                # on a coordinate the edge carries: a spring layout
+                # places NODES, and a node absent from the cell map has
+                # no slot to be placed in. Counted rather than dropped
+                # in silence.
+                self.dropped_edges += 1
                 continue
             itype = inter.get("type", "paracrine")
             color = self.EDGE_COLORS.get(itype, "#999999")
-            strength = inter.get("strength", 0.5)
+            strength = inter.get("strength")
+            width = 1.5 if strength is None else max(0.5, strength * 3)
 
             fig.add_trace(go.Scatter(
                 x=[pos[si][0], pos[ti][0]],
                 y=[pos[si][1], pos[ti][1]],
                 mode="lines",
-                line=dict(color=color, width=max(0.5, strength * 3)),
+                line=dict(color=color, width=width),
                 showlegend=False,
                 hoverinfo="skip",
             ))
@@ -305,7 +345,22 @@ class InteractionNetworkRenderer:
 
     @staticmethod
     def generate_demo_interactions(cells, n_interactions=30, seed=42):
-        """Generate demo interaction data."""
+        """INVENTED edges, for exercising the renderer. Not a run.
+
+        A random source, a random target and a random one of five
+        interaction types, with a uniform(0.1, 1.0) strength. None of
+        the five is emitted by any module of this engine; the only
+        cell-to-cell interaction it records with both ends identified
+        is an immune kill, and a kill carries no strength.
+
+        ANY CALLER THAT DISPLAYS THIS MUST SAY SO ON THE SAME SCREEN.
+        Page 12 drew the result as a "Cell Interaction Network" with an
+        "Interaction Statistics" panel quoting the mean, max and min of
+        that uniform draw to three decimals. For a run's recorded kills
+        use ``EngineRunner.get_kill_interactions()``, and draw them as
+        points -- the killer is on top of its target when it fires, so
+        an edge between the two ids has zero length.
+        """
         rng = np.random.default_rng(seed)
         ids = [c["cell_id"] for c in cells]
         interactions = []
