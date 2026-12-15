@@ -24,6 +24,12 @@ import logging
 import textwrap
 from typing import Any, Dict, List, Sequence, Tuple
 
+# The engine's own oxygen scale, so the key cannot drift from the ramp it
+# describes. `oxygen_color` is imported inside the drawing function to
+# keep matplotlib off this module's import path, but these are plain
+# floats and belong at the top where the defaults can reach them.
+from ..modules.oxygen_scale import CAPILLARY_O2_LEVEL, HYPOXIC_O2_LEVEL
+
 log = logging.getLogger(__name__)
 
 #: Marker shape -> matplotlib marker. Keep in step with
@@ -48,8 +54,16 @@ def render_legend_png(
     footer: str = "",
     oxygen_ramp: bool = True,
     oxygen_caption: str = "Oxygen, per cell (disc under each cell)",
-    hypoxia_threshold: float = 0.05,
-    arterial: float = 0.21,
+    # THE SAME TWO LEVELS THE CELLS ARE COLOURED BY. These were 0.05 and
+    # 0.21, retyped here, while interaction_usd moved to the engine's own
+    # scale on 2026-12-15 -- so the legend drew its break point at 0.05
+    # and printed "hypoxic < 0.05" and "0.21 arterial" beside a ramp that
+    # breaks at 0.021 and tops out at 0.084. Neither caller overrides
+    # them, so every legend baked into a USD stage disagreed with the
+    # picture it is there to explain -- and that is the one artifact a
+    # viewer reads to interpret the colours.
+    hypoxia_threshold: float = HYPOXIC_O2_LEVEL,
+    arterial: float = CAPILLARY_O2_LEVEL,
     width_px: int = 1100,
     dpi: int = 170,
     footer_wrap: int = 118,

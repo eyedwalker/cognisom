@@ -9,6 +9,7 @@ visualization tools (PyMOL, Blender, ParaView).
 """
 
 import json
+import math
 import struct
 import base64
 import logging
@@ -215,6 +216,41 @@ def cell_display_color(cell):
     )
 
 
+def _pdb_number(value: Any, default: float) -> float:
+    """A finite number for a fixed-width PDB column.
+
+    ``None`` means the key was absent and gets ``default``, as before.
+    ``NaN`` means the engine does not model that quantity for this cell
+    -- an immune cell has no metabolism -- and gets 0.00, the PDB's own
+    "no value" convention. Neither may reach a ``:6.2f``, which would
+    write "   nan" into a numeric column and make the file unparseable.
+    """
+    if value is None:
+        return float(default)
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return 0.0 if math.isnan(out) or math.isinf(out) else out
+
+
+def _json_safe(obj: Any) -> Any:
+    """Replace every NaN/Inf with ``None``, recursively.
+
+    NaN means "not modelled". `json.dumps` writes it as a bare `NaN`
+    token that no conforming parser accepts, so a single immune cell
+    made a scene file unreadable by the browser viewers it exists for.
+    `null` is what JSON has for absent.
+    """
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, float):
+        return None if math.isnan(obj) or math.isinf(obj) else obj
+    return obj
+
+
 class SceneExporter:
     """Export cell populations and fields to standard 3D formats.
 
@@ -295,9 +331,23 @@ class SceneExporter:
             atom_serial = (i + 1) % 100000
             res_seq = (i + 1) % 10000
 
-            # B-factor encodes oxygen level, occupancy encodes ATP
-            bfactor = cell.get("oxygen", 0.21) * 100
-            occupancy = min(cell.get("atp", 1000) / 1000, 1.0)
+            # B-factor encodes oxygen level, occupancy encodes ATP.
+            #
+            # NaN means "not modelled", and it reaches here: an immune
+            # cell has no metabolism, so get_inspection_history reports
+            # its oxygen, glucose, ATP, age and MHC-I as NaN rather than
+            # as a flattering default. `nan * 100` is nan and
+            # `min(nan/1000, 1.0)` is nan, and "{nan:6.2f}" writes "
+            # nan" into a fixed-width numeric column that PyMOL and
+            # Chimera will not parse -- so one immune cell made the whole
+            # file unopenable.
+            #
+            # 0.00 is the PDB's own convention for "no value here", which
+            # is the honest encoding: these columns cannot carry
+            # "unknown", and a reader has the resname (TCL/NKC/MAC) to
+            # tell which rows have no metabolism to report.
+            bfactor = _pdb_number(cell.get("oxygen"), 0.21) * 100
+            occupancy = min(_pdb_number(cell.get("atp"), 1000.0) / 1000, 1.0)
 
             # PDB ATOM record format (fixed-width columns)
             line = (
@@ -645,7 +695,14 @@ class SceneExporter:
 
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(scene, indent=2, default=str))
+        # allow_nan=False, then null.
+        #
+        # Python's json writes a BARE `NaN` token, which is not JSON and
+        # which `JSON.parse` rejects -- in a file whose stated purpose is
+        # "web-based viewers". NaN here means a quantity the engine does
+        # not model for that cell, and `null` is how JSON says that.
+        out.write_text(json.dumps(_json_safe(scene), indent=2, default=str,
+                                  allow_nan=False))
         logger.info(f"JSON scene exported: {out}")
         return str(out)
 

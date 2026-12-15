@@ -83,7 +83,6 @@ except ImportError:  # pragma: no cover - exercised on machines without usd-core
 from ..modules.oxygen_scale import (
     CAPILLARY_O2_LEVEL,
     HYPOXIC_O2_LEVEL,
-    to_mmhg,
 )
 from .interaction_recorder import (
     IMMUNE_KILL_DEATH_CAUSES,

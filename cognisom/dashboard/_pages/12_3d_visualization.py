@@ -2648,7 +2648,21 @@ with tab_fields:
             )
         )
 
-    field_name = st.selectbox("Field", list(fields.keys()), key="field_select")
+    # A persisted widget value can name a field that no longer exists.
+    #
+    # Streamlit keeps `key="field_select"` across reruns and
+    # SelectboxSerde.deserialize returns the stored string VERBATIM when
+    # it is not in `options` (streamlit 1.65, selectbox.py:171) -- it
+    # does not fall back to the first option. The two sources have
+    # DISJOINT key sets: the illustration gives O2/Glucose/Cytokines/VEGF
+    # and the engine gives oxygen/glucose/cytokine/testosterone/lactate/
+    # ifn_gamma. So touching this selector under one source and then
+    # switching sources used to kill the tab with a KeyError. Nothing
+    # could trip this before, because there was only ever one key set.
+    _names = list(fields.keys())
+    field_name = st.selectbox("Field", _names, key="field_select")
+    if field_name not in fields:
+        field_name = _names[0]
     field_data = fields[field_name]
     st.caption(f"Units: {_field_units.get(field_name, 'not stated')}")
 
@@ -2704,10 +2718,20 @@ with tab_fields:
             default=list(fields.keys())[:3],
             key="multi_fields",
         )
-        if selected:
-            sub_fields = {k: fields[k] for k in selected if k in fields}
+        # Same staleness as the Field selector above. Here the `k in
+        # fields` guard already stopped the KeyError, but it let the dict
+        # go EMPTY, and render_multi_field({}) reaches
+        # make_subplots(cols=0), which raises ValueError -- a crash two
+        # frames further from its cause.
+        sub_fields = {k: fields[k] for k in selected if k in fields}
+        if sub_fields:
             fig = renderer.render_multi_field(sub_fields)
             st.plotly_chart(fig, use_container_width=True)
+        elif selected:
+            st.info(
+                "Those fields belong to the other data source. Pick from "
+                "the list above — it now lists this run's fields."
+            )
 
     # Volume stats
     with st.expander("Volume Statistics"):
@@ -2849,11 +2873,23 @@ with tab_network:
                 "nothing to place."
             )
         with st.expander("Who killed whom"):
+            # The two ids live in DIFFERENT namespaces and collide:
+            # CellularModule.next_cell_id and ImmuneModule.next_immune_id
+            # both start at 0 and count independently, so "killer 3" and
+            # "target 3" are two different cells. The column names say
+            # which counter each came from, because the numbers cannot.
             st.dataframe(
-                [{"t (h)": round(d["time"], 3), "killer id": d["source"],
-                  "target id": d["target"], "what": d["label"]}
+                [{"t (h)": round(d["time"], 3),
+                  "killer (immune id)": d["source"],
+                  "target (tissue cell id)": d["target"],
+                  "what": d["label"]}
                  for d in _real_edges],
                 use_container_width=True, hide_index=True,
+            )
+            st.caption(
+                "The two id columns are separate counters — an immune "
+                "id and a tissue cell id can both be 3 and mean "
+                "different cells."
             )
         layout_mode = None
     else:
@@ -3861,9 +3897,16 @@ with tab_export:
             col1, col2 = st.columns(2)
 
             with col1:
+                # Stale-key guard, as on the Spatial Fields tab: this
+                # selector persists across a source switch and the two
+                # sources have disjoint field names, so `fields[...]`
+                # below would raise.
+                _export_names = list(fields.keys())
                 field_to_export = st.selectbox(
-                    "Field", list(fields.keys()), key="export_field",
+                    "Field", _export_names, key="export_field",
                 )
+                if field_to_export not in fields:
+                    field_to_export = _export_names[0]
                 st.write("**VTK Format** — Open in ParaView, VisIt")
                 if st.button("Export Single Field VTK", key="exp_vtk_single"):
                     path = Path(tempfile.mkdtemp()) / f"{field_to_export}.vtk"

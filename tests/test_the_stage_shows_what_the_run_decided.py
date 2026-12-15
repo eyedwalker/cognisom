@@ -176,9 +176,64 @@ def test_the_inspector_frame_contains_the_immune_cells():
 def test_an_immune_cell_carries_its_identity_not_its_row():
     frame, = _runner_with_immune().get_inspection_history()
     immune = [c for c in frame["cells"] if c["compartment"] == "immune"]
-    assert {c["cell_id"] for c in immune} == {101, 102}
-    assert {c["cell_type"] for c in immune} == {"T_cell", "macrophage"}
+    assert {c["immune_id"] for c in immune} == {101, 102}
     assert [c["activated"] for c in immune] == [True, False]
+    # The engine's own spelling is kept beside the lowercased one.
+    assert {c["cell_type_engine"] for c in immune} == {"T_cell", "macrophage"}
+
+
+def test_an_immune_id_cannot_collide_with_a_tissue_id():
+    """Both counters start at 0 and count independently.
+
+    Merging the two populations into one list keyed by a raw id made the
+    inspector's picker return the TISSUE cell for an immune selection,
+    and `{c["cell_id"]: c}` in the network tab drop one tissue cell per
+    immune cell. Measured on a 1 h Baseline run before the fix: 2118
+    rows, 2057 unique ids, 61 duplicates -- every immune cell.
+    """
+    runner = EngineRunner.__new__(EngineRunner)
+    runner.cell_snapshots = [
+        CellSnapshot(
+            time=1.0,
+            cell_positions=np.array([[0.0, 0.0, 0.0], [11.0, 0.0, 0.0]]),
+            cell_types=["normal", "cancer"], cell_phases=["G1", "S"],
+            cell_oxygen=[0.08, 0.02], cell_mhc1=[1.0, 0.3],
+            # The ids an immune cell would also be given.
+            cell_ids=[0, 1],
+            cell_glucose=[5.0, 4.0], cell_atp=[900.0, 600.0],
+            cell_age=[1.0, 1.0],
+            immune_positions=np.array([[5.0, 5.0, 5.0], [6.0, 6.0, 6.0]]),
+            immune_types=["T_cell", "NK_cell"],
+            immune_ids=[0, 1],
+            immune_activated=[True, False],
+            immune_polarization=[0.0, 0.0],
+        )
+    ]
+    frame, = runner.get_inspection_history()
+    ids = [c["cell_id"] for c in frame["cells"]]
+    assert len(ids) == len(set(ids)) == 4, (
+        f"ids collide across compartments: {ids}"
+    )
+
+
+def test_an_immune_type_is_spelled_the_way_the_renderers_key_on_it():
+    """CELL_TYPE_COLORS and the PDB maps use 't_cell' / 'nk_cell'.
+
+    The engine says 'T_cell' / 'NK_cell'. Unlowered, every immune cell
+    this change made visible rendered in the "unknown" grey and exported
+    as resname UNK with element C -- identical to a normal cell, which is
+    worse than not drawing them.
+    """
+    from cognisom.visualization.cell_renderer import CELL_TYPE_COLORS
+
+    frame, = _runner_with_immune().get_inspection_history()
+    for cell in frame["cells"]:
+        if cell["compartment"] != "immune":
+            continue
+        assert cell["cell_type"] in CELL_TYPE_COLORS, (
+            f"{cell['cell_type']!r} has no colour, so it renders as "
+            f"'unknown' grey"
+        )
 
 
 def test_an_unmodelled_quantity_on_an_immune_cell_is_nan():
@@ -319,3 +374,171 @@ def test_a_snapshot_with_the_new_fields_authors_them():
         assert primvar in text, (
             f"{primvar} was recorded on the snapshot and not authored"
         )
+
+
+# ── The key agrees with the picture it explains ──────────────────────
+
+def test_the_baked_legend_uses_the_same_anchors_as_the_cells():
+    """The legend is the one artifact a viewer reads to interpret the
+    colours, which makes it the worst place for a retyped constant.
+
+    `render_legend_png` defaulted to 0.05 / 0.21 and neither caller
+    (run_usd, scripts/render_interactions) overrides them, so after the
+    ramp moved to the engine's scale every legend baked into a USD stage
+    drew its break point in the wrong place and printed "hypoxic < 0.05"
+    and "0.21 arterial" beside colours that meant something else.
+    """
+    import inspect
+
+    from cognisom.visualization.legend_texture import render_legend_png
+
+    params = inspect.signature(render_legend_png).parameters
+    assert params["hypoxia_threshold"].default == HYPOXIC_O2_LEVEL
+    assert params["arterial"].default == CAPILLARY_O2_LEVEL
+
+
+def test_no_caller_of_the_legend_retypes_an_anchor():
+    """A default that is right is no use if a caller overrides it with a
+    literal. Both call sites must stay silent on these two."""
+    import re
+
+    for rel in ("cognisom/visualization/run_usd.py",
+                "scripts/render_interactions.py"):
+        text = (REPO_ROOT / rel).read_text()
+        for call in re.findall(r"render_legend_png\((.*?)\n\s*\)", text, re.S):
+            assert "hypoxia_threshold" not in call or "HYPOXIC" in call, (
+                f"{rel} passes a literal hypoxia_threshold to the legend"
+            )
+            assert "arterial" not in call or "CAPILLARY" in call, (
+                f"{rel} passes a literal arterial to the legend"
+            )
+
+
+# ── "Not modelled" must not corrupt a file ───────────────────────────
+
+def test_a_not_modelled_value_does_not_break_the_pdb():
+    """NaN reaches the exporters: an immune cell has no metabolism.
+
+    `nan * 100` is nan and `"{nan:6.2f}"` writes "   nan" into a
+    fixed-width numeric column, so ONE immune cell made the whole file
+    unopenable in PyMOL and Chimera.
+    """
+    import tempfile
+
+    from cognisom.visualization.exporters import SceneExporter
+
+    nan = float("nan")
+    cells = [
+        {"cell_id": "immune_0", "position": (1.0, 2.0, 3.0),
+         "cell_type": "t_cell", "oxygen": nan, "atp": nan, "alive": True},
+        {"cell_id": 0, "position": (4.0, 5.0, 6.0), "cell_type": "normal",
+         "oxygen": 0.084, "atp": 900.0, "alive": True},
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = str(Path(tmp) / "cells.pdb")
+        SceneExporter().cells_to_pdb(cells, out)
+        text = Path(out).read_text()
+
+    assert "nan" not in text.lower(), "a NaN reached a PDB numeric column"
+    atoms = [ln for ln in text.splitlines() if ln.startswith("ATOM")]
+    assert len(atoms) == 2
+    for line in atoms:
+        # Columns 55-66 are occupancy and B-factor; both must parse.
+        float(line[54:60])
+        float(line[60:66])
+
+
+def test_a_not_modelled_value_does_not_break_the_scene_json():
+    """`json.dumps` writes a bare `NaN` token, which is not JSON and
+    which `JSON.parse` rejects -- in a file whose stated purpose is
+    web-based viewers. `null` is how JSON says absent."""
+    import json
+    import tempfile
+
+    from cognisom.visualization.exporters import SceneExporter
+
+    nan = float("nan")
+    cells = [
+        {"cell_id": "immune_0", "position": (1.0, 2.0, 3.0),
+         "cell_type": "t_cell", "oxygen": nan, "atp": nan, "alive": True},
+        {"cell_id": 0, "position": (4.0, 5.0, 6.0), "cell_type": "normal",
+         "oxygen": 0.084, "atp": 900.0, "alive": True},
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = str(Path(tmp) / "scene.json")
+        SceneExporter.scene_to_json(cells, output_path=out)
+        raw = Path(out).read_text()
+
+    assert "NaN" not in raw
+    parsed = json.loads(raw)            # strict, as JSON.parse would be
+    assert parsed["cells"][0]["oxygen"] is None, (
+        "an unmodelled quantity must be null, not 0.0 -- zero oxygen is "
+        "a reading, and a false one"
+    )
+    assert parsed["cells"][1]["oxygen"] == pytest.approx(0.084)
+
+
+# ── A flat constant is not a measurement ─────────────────────────────
+
+def _runner_over_cells(cells):
+    """A runner whose engine is just a cellular module holding `cells`.
+
+    Exercises the real `_record_cell_snapshot`, rather than restating its
+    condition in the test -- a test that reimplements the logic it is
+    testing proves only that it can be written twice.
+    """
+    runner = EngineRunner.__new__(EngineRunner)
+    runner.engine = type("E", (), {
+        "time": 1.0,
+        "modules": {"cellular": type("C", (), {"cells": cells})()},
+    })()
+    runner.cell_snapshots = []
+    runner.clonal_fractions = None
+    runner._record_cell_snapshot()
+    return runner.cell_snapshots[-1]
+
+
+class _FakeCell:
+    def __init__(self, testosterone_nM, dht_nM):
+        self.cell_id = id(self) % 1000
+        self.alive = True
+        self.position = np.zeros(3)
+        self.cell_type = "normal"
+        self.phase = "G1"
+        self.mutations = []
+        self.oxygen = 0.084
+        self.glucose = 5.0
+        self.atp = 900.0
+        self.age = 1.0
+        self.mhc1_expression = 1.0
+        self.testosterone_nM = testosterone_nM
+        self.dht_nM = dht_nM
+        self.ar_dependent = True
+
+
+def test_dht_is_recorded_when_an_androgen_signal_reached_a_cell():
+    snap = _runner_over_cells({
+        1: _FakeCell(0.30, 0.91), 2: _FakeCell(0.20, 0.72),
+    })
+    assert sorted(snap.cell_dht_nM) == [0.72, 0.91]
+    assert len(snap.cell_ar_dependent) == 2
+
+
+def test_dht_is_not_recorded_when_no_signal_reached_any_cell():
+    """`dht_nM` is born at TISSUE_DHT_REFERENCE_NM and
+    `_update_androgen` returns early when `testosterone_nM is None`, so
+    with the AR or spatial module off every cell keeps that default.
+    Recording it regardless authored a FLAT CONSTANT onto the stage as a
+    per-cell measurement, with nothing on the prim to say so -- the same
+    defect as a fabricated surface, one layer down.
+
+    MEASURED 2026-12-15 on real runs: AR+spatial on -> 2041 cells, 1293
+    distinct values; AR+spatial off -> the list is empty.
+    """
+    snap = _runner_over_cells({
+        1: _FakeCell(None, 0.5), 2: _FakeCell(None, 0.5),
+    })
+    assert snap.cell_dht_nM == []
+    assert snap.cell_ar_dependent == []
+    # And the cells themselves were still recorded.
+    assert len(snap.cell_ids) == 2

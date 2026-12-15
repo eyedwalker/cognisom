@@ -598,7 +598,12 @@ class CellSnapshot:
     #: Tissue dihydrotestosterone at each cell, nM, in cell_ids order.
     #: Set from the testosterone field, so it varies with distance from a
     #: capillary, and it is the quantity castration and enzalutamide act
-    #: on. Empty when the AR module did not run.
+    #: on. EMPTY when no cell had an androgen signal reaching it -- the
+    #: AR module off, or the testosterone field absent -- because
+    #: `dht_nM` then holds its birth default on every cell and a flat
+    #: constant drawn as a per-cell measurement is worse than no channel
+    #: at all. Checked against `testosterone_nM`, which is what
+    #: `_update_androgen` itself gates on.
     cell_dht_nM: list = field(default_factory=list)
     #: Whether each cell's fate actually depends on that androgen signal.
     #: Without it a DHT map says nothing about outcome: a cell that is
@@ -1376,8 +1381,29 @@ class EngineRunner:
                 # enzalutamide move. ar_dependent is the per-cell gate
                 # that decides whether moving it changes that cell's
                 # fate, so the two are only informative together.
-                snap.cell_dht_nM = [float(c.dht_nM) for c in alive]
-                snap.cell_ar_dependent = [bool(c.ar_dependent) for c in alive]
+                # ONLY WHEN THE SIGNAL WAS ACTUALLY DRIVEN.
+                #
+                # `cell.dht_nM` defaults to TISSUE_DHT_REFERENCE_NM and
+                # `_update_androgen` returns early when
+                # `cell.testosterone_nM is None` (cellular_module.py), so
+                # with ar_signaling or spatial off every cell keeps that
+                # default. Recording it regardless put a FLAT CONSTANT on
+                # the stage as a per-cell measurement, with nothing on
+                # the prim to say so -- the same shape of defect as the
+                # fabricated field surfaces this branch removed, one
+                # layer down.
+                #
+                # A cell whose testosterone is None has no androgen
+                # signal reaching it, which is a real state and not a
+                # missing reading; the whole list is left EMPTY in that
+                # case, which is what CellSnapshot.cell_dht_nM's own
+                # docstring has always promised and what the writer's
+                # `len(v) == len(ids)` guard then drops.
+                if any(getattr(c, "testosterone_nM", None) is not None
+                       for c in alive):
+                    snap.cell_dht_nM = [float(c.dht_nM) for c in alive]
+                    snap.cell_ar_dependent = [
+                        bool(c.ar_dependent) for c in alive]
 
         # Immune
         immune = mods.get("immune")
@@ -1492,9 +1518,38 @@ class EngineRunner:
                 unknown = float("nan")
                 for j in range(len(positions)):
                     immune.append({
-                        "cell_id": _at(snap.immune_ids, j, f"immune_{j}"),
+                        # NAMESPACED. CellularModule.next_cell_id and
+                        # ImmuneModule.next_immune_id BOTH start at 0 and
+                        # count independently, so a raw immune id
+                        # collides with a tissue id -- measured on a 1 h
+                        # Baseline run: 2118 rows, 2057 unique ids, 61
+                        # duplicates, i.e. every immune cell. Merging the
+                        # two populations into one list keyed by that id
+                        # made the Scientific Inspector's picker
+                        # (`next(c for c in frame_cells if c["cell_id"]
+                        # == picked_id)`) return the TISSUE cell: filter
+                        # to T_cell, pick id 3, and you read normal cell
+                        # 3's phase, oxygen, ATP and history. The network
+                        # tab's `{c["cell_id"]: c}` dropped 61 tissue
+                        # cells the same way.
+                        #
+                        # The id is kept in `immune_id` so a consumer that
+                        # needs to join back to the engine still can.
+                        "cell_id": f"immune_{_at(snap.immune_ids, j, j)}",
+                        "immune_id": _at(snap.immune_ids, j, j),
                         "position": tuple(float(v) for v in positions[j]),
-                        "cell_type": _at(snap.immune_types, j, "immune"),
+                        # Lowercased. CELL_TYPE_COLORS (cell_renderer.py)
+                        # and the PDB element/resname maps (exporters.py)
+                        # key on 't_cell' / 'nk_cell', while the engine
+                        # says 'T_cell' / 'NK_cell' -- so the immune cells
+                        # this made visible rendered in the "unknown" grey
+                        # and exported as UNK, indistinguishable from a
+                        # normal cell. `cell_type_engine` keeps the
+                        # engine's own spelling.
+                        "cell_type": str(
+                            _at(snap.immune_types, j, "immune")).lower(),
+                        "cell_type_engine": _at(
+                            snap.immune_types, j, "immune"),
                         "phase": "not modelled",
                         "alive": True,
                         "oxygen": unknown,
