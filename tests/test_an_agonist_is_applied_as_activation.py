@@ -305,10 +305,29 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
 #: `psa` and `cancer` are unmoved to every digit pinned here, which is
 #: the result worth noticing: the spread reaches the reported mean and
 #: reaches neither the clinical readout nor the division count.
+#:
+#: RE-MEASURED 2026-12-21, when the tumour started losing two thirds of
+#: what it makes (CANCER_CELL_LOSS_FACTOR; Steel's cell loss factor, see
+#: test_the_tumour_loses_what_it_makes.py). The two arms that GROW went
+#: 160 -> 28: 56 cancer divisions against 38 cells lost, a realized
+#: F of 0.679 against the 0.667 asked for. The two arms the drug holds
+#: at their seed of 10 are UNMOVED TO THE DIGIT, and that is not luck --
+#: the hazard is F times the realized BIRTH rate, so an arm that never
+#: divides has no loss term at all. A drug that stops division stops
+#: turnover with it, which is what makes the suppressed arms still
+#: comparable with the measurements they were pinned to.
+#:
+#: `signalling` moved again, and only in the arms whose cell count did:
+#: it is a mean over the arm's own cells, so the sample mean of the
+#: lognormal drive multiplier is now drawn over 28 ids instead of 160.
+#: Untreated and F877L both move by a factor of 1.0330 (0.9995 ->
+#: 1.0325 and 3.0485 -> 3.1490), the same factor, because they still
+#: share an id set. The wild-type arm's 0.1008 does not move, because
+#: its ten ids did not.
 SHIPPED_48H = {
-    "untreated":  {"signalling": 1.0586, "psa": 0.9996, "cancer": 160},
+    "untreated":  {"signalling": 1.0325, "psa": 0.9997, "cancer": 28},
     "wild_type":  {"signalling": 0.1008, "psa": 0.1001, "cancer": 10},
-    "f877l":      {"signalling": 3.2287, "psa": 3.0487, "cancer": 160},
+    "f877l":      {"signalling": 3.1490, "psa": 3.0490, "cancer": 28},
 }
 
 
@@ -482,9 +501,14 @@ def test_growth_is_rescued_to_the_untreated_arm_and_does_not_exceed_it(
     untreated, wild_type, f877l = three_arms
     n_u, n_w, n_f = (_cancer(r) for r in three_arms)
 
-    # the drug works on the wild-type receptor
-    assert n_w < n_u / 4, (n_w, n_u)
-    assert n_w <= SHIPPED_48H["wild_type"]["cancer"]
+    # The drug works on the wild-type receptor. Stated as "it holds the
+    # tumour at the seed it started from while vehicle grows", which is
+    # what the arms show, rather than as a fold-ratio: vehicle used to
+    # reach 16x its seed and now reaches 2.8x, because two thirds of
+    # what it makes is lost to turnover, so `n_w < n_u / 4` asked the
+    # suppressed arm to beat a bar the vehicle arm no longer clears.
+    assert n_w <= SHIPPED_48H["wild_type"]["cancer"], (n_w, n_u)
+    assert n_u > n_w, (n_w, n_u)
 
     # and its effect is ABOLISHED on this one. The rescue fraction is
     # the quantity Figure 2D/F shows: on drug, the mutant arm tracks

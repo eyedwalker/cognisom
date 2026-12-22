@@ -304,7 +304,16 @@ class TestTheSlabIsPerfused:
                 engine.step()
 
         alive = [c for c in cel.cells.values() if c.alive]
-        assert cel.total_deaths == 0, f"{cel.total_deaths} cells died"
+        # STARVATION, not total deaths. This class is about whether the
+        # slab is PERFUSED; since 2026-12-21 cancer cells are also lost
+        # to the tumour's own turnover (CANCER_CELL_LOSS_FACTOR), which
+        # happens in a perfectly perfused slab by design and says
+        # nothing about oxygen. Subtracting the turnover leaves exactly
+        # the deaths this test is about. Measured here: 5 deaths, all
+        # cancer, all cause 'cell_loss', none starved.
+        starved = (cel.total_deaths - cel.cell_loss_deaths
+                   - cel.androgen_withdrawal_deaths)
+        assert starved == 0, f"{starved} cells starved in a perfused slab"
         assert vas.hypoxic_regions == 0, (
             f"{vas.hypoxic_regions} hypoxic cells in a perfused slab"
         )

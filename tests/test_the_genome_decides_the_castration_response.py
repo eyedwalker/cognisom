@@ -194,9 +194,25 @@ def test_the_clinic_s_number_is_the_tumour_total(responding):
     # in-cell apparent Kd, PMID 26657626). This assertion used to read
     # "> 0.85, PSA barely moves", which was the broken Km talking.
     assert 0.2 < per_cell < 0.5, f"per cell {per_cell:.3f}"
-    # The tumour's total barely moves, and for a reason worth seeing: the
-    # cells that are left each make a third as much, and there are three
-    # times as many of them by 72 h. Two effects of the same treatment
-    # pulling opposite ways is exactly why the clinic follows the total.
-    assert 0.8 < total < 1.5, f"tumour total {total:.3f}"
+    # The tumour's total is the per-cell figure TIMES the number of
+    # cells, and the clinic follows it because those two can pull
+    # opposite ways. Until 2026-12-21 they did: each cell made a third as
+    # much and there were three times as many of them by 72 h, so the
+    # total barely moved (0.8-1.5). Now that the tumour loses two thirds
+    # of what it makes (CANCER_CELL_LOSS_FACTOR; see
+    # test_the_tumour_loses_what_it_makes.py), castration takes the cell
+    # count DOWN as well -- 10 to 8 over the 72 h, 16 divisions against
+    # 14 cells lost to turnover and 4 to androgen withdrawal -- so the
+    # two effects now point the same way and the total falls to 0.241.
+    #
+    # Asserted as the decomposition rather than as a band, because the
+    # band was the thing that moved and the decomposition is the reason
+    # the total is the number worth following at all.
+    n0, n1 = ts["n_cancer"][0], ts["n_cancer"][-1]
+    assert (n0, n1) == (10, 8), (n0, n1)
+    assert total == pytest.approx(0.241, abs=0.01), f"tumour total {total:.3f}"
+    assert total < per_cell, (
+        "the cell count no longer falls under castration, so the tumour "
+        "total is now no more than the per-cell reporter restated; the "
+        "regression this test is about has gone")
     assert ts["psa_total"][-1] >= ts["psa_cancer_total"][-1], "benign cells make PSA too"

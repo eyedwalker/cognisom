@@ -1276,40 +1276,57 @@ SHIPPED_24H_PINS = {
     # kills that is not distinguishable from chance and nothing keys on
     # it. Both deltas moved TOWARD zero (+0.033 -> +0.029, +0.023 ->
     # +0.010), so the null this table exists to state is cleaner again.
+    # RE-MEASURED AGAIN 2026-12-21, both scorers, when the tumour started
+    # losing two thirds of what it makes (CANCER_CELL_LOSS_FACTOR; see
+    # test_the_tumour_loses_what_it_makes.py). Was (121, 67) / (129, 69)
+    # survivors. Every field moved, because every field here is
+    # downstream of how many cancer cells are standing.
+    #
+    # Three things to read rather than record. First, the tumour left
+    # standing fell by about a third on both scorers -- 121 -> 66 and
+    # 129 -> 71 -- and the kills ROSE slightly (16 -> 20, 13 -> 18), so
+    # the immune compartment is not what shrank it. Second, the escaped
+    # SHARE of survivors barely moved (0.554 -> 0.530 and 0.535 ->
+    # 0.549), which is the expected signature of a loss term that is
+    # blind to the escape trait: it takes cells in proportion to the
+    # births they came from, and both lineages divide alike. Third,
+    # both deltas stay far inside the 3-sd band of 0.1275 -- +0.0053 and
+    # +0.0243 -- so the null this table exists to state is unchanged.
+    # SHIPPED_DELTA_SD's twelve seeds were NOT re-run with the loss term.
     'pwm': {
-        'survivors': (121, 67),
-        'delta': 0.02872,
-        'n_kills': 16,
-        'by_lineage': {'NK_cell': 13, 'T_cell': 3},
-        'observed': 8,
-        'expected': 8.34019,
-        'intact_mean': 0.36050,
-        'escaped_mean': 0.24514,
-        'intact_above_at_end': 1,
+        'survivors': (66, 35),
+        'delta': 0.00530,
+        'n_kills': 20,
+        'by_lineage': {'NK_cell': 17, 'T_cell': 3},
+        'observed': 10,
+        'expected': 10.10206,
+        'intact_mean': 0.38462,
+        'escaped_mean': 0.25864,
+        'intact_above_at_end': 6,
         'intact_samples_above': 16,
-        'max_intact_over_run': 0.42998,
-        'cancer_divisions': 57,
-        'divisions_total': 234,
+        'max_intact_over_run': 0.42929,
+        'cancer_divisions': 53,
+        'divisions_total': 230,
     },
     'mhcflurry': {
-        'survivors': (129, 69),
-        'delta': 0.00988,                    # see notes 1, 3 and 4
-        'n_kills': 13,
-        # T cells take 4 of 17 here, 24%. No single value is a result at
+        'survivors': (71, 39),
+        'delta': 0.02430,                    # see notes 1, 3 and 4
+        'n_kills': 18,
+        # T cells take 4 of 18 here, 22%. No single value is a result at
         # this sample size -- over 12 seeds the share was 0.139 +- 0.060
         # before the NK limit, and those seeds predate the phagocytic
         # licence too -- and what the test asserts is the SHARE against
         # that spread, t_share <= 0.35.
-        'by_lineage': {'NK_cell': 11, 'T_cell': 2},
-        'observed': 9,
-        'expected': 6.94127,
-        'intact_mean': 0.36004,
-        'escaped_mean': 0.24110,
-        'intact_above_at_end': 3,
+        'by_lineage': {'NK_cell': 14, 'T_cell': 4},
+        'observed': 11,
+        'expected': 9.49522,
+        'intact_mean': 0.36986,
+        'escaped_mean': 0.25438,
+        'intact_above_at_end': 2,
         'intact_samples_above': 16,
-        'max_intact_over_run': 0.42273,
-        'cancer_divisions': 63,
-        'divisions_total': 240,
+        'max_intact_over_run': 0.43586,
+        'cancer_divisions': 55,
+        'divisions_total': 232,
     },
 }
 
@@ -1568,18 +1585,39 @@ def test_the_shipped_24h_run_is_not_enriched_for_escape():
 @pytest.mark.timeout(900)
 def test_drift_alone_moves_the_composition_as_much_as_immune_pressure():
     """The control the claim needs: the same run with the immune module
-    removed, so nothing can select and only sampling and division
-    remain. Seed 1 goes 42 of 80 -> 78 of 146, a move of +0.0092 --
-    still LARGER than the +0.0043 mean the shipped infiltrate produces,
-    which is the whole point of the control. Over 12 seeds drift alone
-    is +0.0062 (sd 0.0093), and that sd is the noise floor every number
-    in this file is measured against.
+    removed, so nothing can select and only sampling, division and the
+    tumour's own turnover remain. Seed 1 goes 42 of 80 -> 41 of 87, a
+    move of -0.0537 -- TEN TIMES the size of the shipped infiltrate's
+    move at the same seed (+0.0053 PWM, +0.0243 MHCflurry), which is the
+    whole point of the control.
+
+    Compared as MAGNITUDES, and that is a correction rather than a
+    relaxation. This used to read `p1 - p0 > 0.0043`: a signed delta
+    against a signed mean, which only ever held because this seed's
+    drift happened to be positive. The file's own 12-seed table says the
+    sign is a coin flip -- SHIPPED_DELTA_PER_SEED splits six positive,
+    six negative -- so a signed comparison was reading noise as
+    direction. What the control has to show is that a composition move
+    of this SIZE needs no selective pressure to produce, and the
+    unsigned form says exactly that.
 
     (145 -> 146 survivors, delta +0.0129 -> +0.0092, since
     division_time_normal became 90 h. The cancer period did not move,
     so this is one cell of RNG stream drift: fewer normal divisions
     means every later draw in the shared stream shifts. The comparison
     the test exists to make is unaffected.)
+
+    RE-MEASURED 2026-12-21, when the tumour started losing two thirds of
+    what it makes: 146 -> 87 survivors and the delta flips sign,
+    +0.0092 -> -0.0537. The flip is NOT a mechanism. The loss term
+    cannot see the escape trait, and both lineages divide alike, so its
+    expected effect on the share is zero; what it does is take a third
+    of the arm away, and 41 of 87 is a noisier estimate of the same
+    share than 78 of 146 was. THE 12-SEED DRIFT SPREAD (sd 0.0093) WAS
+    NOT RE-RUN and is certainly now too narrow -- it is quoted in this
+    file's header as the noise floor, and a smaller surviving population
+    has a wider one. The comparison below does not use it; it compares
+    this seed's drift against this seed's shipped arm.
 
     With no immune cells there is also no IFN-gamma, so surface MHC-I
     stays exactly where it was seeded -- 0.300 intact, 0.200 after one
@@ -1588,15 +1626,23 @@ def test_drift_alone_moves_the_composition_as_much_as_immune_pressure():
     """
     out = _preset_run('immune_off', seed=1)
     assert (out['founders'], out['founders_escaped']) == (80, 42)
-    assert (out['survivors'], out['survivors_escaped']) == (146, 78)
+    assert (out['survivors'], out['survivors_escaped']) == (87, 41)
     assert out['kills'] == []
     p0 = out['founders_escaped'] / out['founders']
     p1 = out['survivors_escaped'] / out['survivors']
-    assert p1 - p0 == pytest.approx(0.00925, abs=5e-5)
+    assert p1 - p0 == pytest.approx(-0.05374, abs=5e-5)
     # THE PROPERTY, stated so it does not depend on the exact delta:
-    # drift with no immune compartment at all still moves the
-    # composition further than the shipped infiltrate's 12-seed mean.
-    assert p1 - p0 > 0.0043
+    # drift with no immune compartment at all moves the composition
+    # FURTHER than the shipped infiltrate does at the same seed. Both
+    # scorers' shipped deltas are in SHIPPED_24H_PINS, so this is a
+    # within-seed comparison and not a comparison against a spread that
+    # has not been re-run.
+    shipped_delta = max(abs(p['delta']) for p in SHIPPED_24H_PINS.values())
+    assert abs(p1 - p0) > shipped_delta, (
+        f"drift alone moved the escaped share by {p1 - p0:+.5f} where the "
+        f"shipped infiltrate moves it by at most {shipped_delta:+.5f}; if "
+        "drift has become the SMALLER of the two, the population result "
+        "in this file is no longer explained by sampling")
     assert out['mhc1_intact_mean'] == pytest.approx(MHC1_SEEDED, abs=1e-9)
     assert out['mhc1_escaped_mean'] == pytest.approx(
         MHC1_AFTER_ONE_ALLELE_LOST, abs=1e-9)
@@ -1737,6 +1783,17 @@ def _growing_tumour(n_t: int, seed: int, mu: float,
     Division is ON (unlike ``arena``, which switches it off so every
     death is a kill) because the de novo route only fires at a division.
     Spontaneous apoptosis is off, so every death is still a kill.
+
+    So is the tumour's own turnover, and for the same reason. The
+    ``arena`` fixtures get that for free -- their division_time of 1e9
+    means no cancer cell ever divides, and the loss hazard is F times
+    the realized BIRTH rate, so it stays zero. This fixture divides, so
+    it has to say so explicitly. With turnover left on, the O/E null
+    below is no longer a null about KILLS: the control arm records 0
+    kills and ~60 deaths, and the treated arm's expected count is drawn
+    from a population that non-kill deaths have been thinning. The
+    claim this arena measures -- that T-cell kills select against escape
+    -- needs every death in it to be a kill.
     """
     np.random.seed(seed)
     engine = SimulationEngine(SimulationConfig(
@@ -1747,6 +1804,8 @@ def _growing_tumour(n_t: int, seed: int, mu: float,
     engine.register_module('cellular', CellularModule, {
         'n_normal_cells': 0, 'n_cancer_cells': n_cancer,
         'apoptosis_rate': 0.0,
+        # See the docstring: every death in this arena has to be a kill.
+        'cancer_cell_loss_factor': 0.0,
         # DELIBERATELY SCALED, and calibration_report says so: 0.5 per
         # division is 3.2e5 times the sourced 1.55e-6. At the literature
         # rate 30 cells over 24 h supply ~200 cancer divisions and

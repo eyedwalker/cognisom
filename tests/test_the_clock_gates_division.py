@@ -73,12 +73,35 @@ def test_a_refusing_clock_defers_every_division():
     assert all(c.age >= 1.0 for c in module.cells.values())
 
 
-def test_a_permitting_clock_changes_nothing():
-    gated, free = _cellular(), _cellular()
-    gated.set_circadian_module(_Clock(permit=True))
+def _twelve_steps(clock=None, seed=0):
+    """One module, stepped 12 x 0.1 h from a KNOWN stream position.
+
+    The seed is what makes the comparison below a comparison. This test
+    used to build both modules at once and step them INTERLEAVED --
+    ``gated.update(); free.update()`` -- on the shared global stream, so
+    the two arms drew alternating values and were never running the same
+    experiment. It passed on the stream position it happened to inherit
+    and failed on others: probed over 300 inherited positions on
+    2026-12-21, 22 of them gave 5 divisions against 6. That is a ~7%
+    flake, and it is what made this file fail in the full suite while
+    passing in isolation.
+
+    Each arm now starts from the same seed and runs to completion, so a
+    clock that permits everything and no clock at all see the identical
+    stream. Same 300 positions: zero divergence.
+    """
+    np.random.seed(seed)
+    module = _cellular()
+    if clock is not None:
+        module.set_circadian_module(clock)
     for _ in range(12):
-        gated.update(0.1)
-        free.update(0.1)
+        module.update(0.1)
+    return module
+
+
+def test_a_permitting_clock_changes_nothing():
+    gated = _twelve_steps(_Clock(permit=True))
+    free = _twelve_steps(None)
     assert gated.total_divisions == free.total_divisions
 
 

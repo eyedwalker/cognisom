@@ -1152,9 +1152,25 @@ def test_a_six_hour_slab_run_is_identical_with_escape_on_and_off():
     # pushing the arena: mhc1_hypoxia is MHC1_HYPOXIA_OFF by default so
     # oxygen never enters mhc1_surface here, and no cell in this run
     # crosses ANOXIC_O2_LEVEL at all.
+    #
+    # RE-MEASURED 2026-12-21, BOTH LANES, when the tumour started losing
+    # two thirds of what it makes (CANCER_CELL_LOSS_FACTOR; see
+    # test_the_tumour_loses_what_it_makes.py). Was
+    # (2096, 83, 65, 8, 0, 12, 0.355237414) under MHCflurry and
+    # (2093, 80, 64, 11, 0, 11, 0.35353573) under PWM.
+    #
+    # The move is the new mechanism and nothing else. Deaths rose by 9
+    # and 10 against 11 and 13 cells lost to turnover, and the cancer
+    # population fell by exactly as much as the deaths rose (83 -> 75,
+    # 80 -> 70). DIVISIONS DID NOT MOVE in either lane -- 65 / 12 and
+    # 64 / 11 to the cell -- which is the field that matters here: this
+    # test exists to show the escape draw is reached, the draw happens
+    # at a cancer division, and the loss term takes cells AFTER they have
+    # divided rather than stopping them dividing. The on/off identity,
+    # which is the claim, holds to the digit in both lanes.
     measured = {
-        True: (2096, 83, 65, 8, 0, 12, 0.355237414),     # MHCflurry
-        False: (2093, 80, 64, 11, 0, 11, 0.35353573),    # PWM fallback
+        True: (2088, 75, 65, 17, 0, 12, 0.358532298),     # MHCflurry
+        False: (2083, 70, 64, 21, 0, 11, 0.356788823),    # PWM fallback
     }[bool(is_mhcflurry_available())]
     assert out[True][:7] == measured, out[True]
     # The point of this test: the draw WAS reached.

@@ -141,6 +141,12 @@ def test_daughter_is_killable_end_to_end():
     # of it at a rate per hour -- measured: once with her lethal contact
     # already under way. The subject is whether she is killable.
     cellular.anoxic_death_per_hour = 0.0
+    # Same reason, second cause: this population has one division behind
+    # it and one cell in front of the T cell, so the tumour's own
+    # turnover (CANCER_CELL_LOSS_FACTOR) is competing for the same
+    # daughter at ~0.056 per hour -- a coin flip over the 24 h this test
+    # allows. Whether she is killable is not a question about turnover.
+    cellular.cancer_cell_loss_factor = 0.0
 
     # A kill is now a contact with a sourced duration -- an exponential
     # with a 60 min mean when lethal, 15 min when not -- and a per-contact

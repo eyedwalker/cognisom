@@ -138,10 +138,19 @@ def test_the_drug_lowers_psa_further_than_castration_does():
 @pytest.mark.slow
 @pytest.mark.timeout(400)   # three 48 h arms in one test
 def test_the_drug_stops_the_tumour_and_the_two_treatments_compose():
-    """48 h, immune off. Untreated doubles four times to 160; the drug
-    holds the tumour at its seed of 10 (12 h / 0.1 signalling = a 120 h
-    cycle, longer than the run); both together give the deepest
-    suppression of signalling."""
+    """48 h, immune off. Untreated reaches 28 from a seed of 10; the drug
+    holds the tumour at that seed (12 h / 0.1 signalling = a 120 h cycle,
+    longer than the run); both together give the deepest suppression of
+    signalling.
+
+    The untreated arm reached 160 -- four clean doublings -- until the
+    tumour started losing two thirds of what it makes
+    (CANCER_CELL_LOSS_FACTOR; see
+    test_the_tumour_loses_what_it_makes.py). The drug's arm is unmoved,
+    because the loss hazard is F times the REALIZED birth rate and an
+    arm that never divides has no loss term: a drug that stops division
+    stops turnover with it.
+    """
     untreated = _run("Baseline", 48.0)
     drug = _run("Baseline", 48.0, {"ar_signaling": {"ar_transcriptional_block": 0.9}})
     both = _run("Androgen Deprivation", 48.0,
@@ -154,7 +163,14 @@ def test_the_drug_stops_the_tumour_and_the_two_treatments_compose():
         ar = runner.engine.modules["ar_signaling"]
         return float(np.mean([ar.signalling_fraction(c) for c in ar.ids]))
 
-    assert cancer(untreated) >= 160 and cancer(drug) <= 12
+    n_untreated, n_drug = cancer(untreated), cancer(drug)
+    # The claim: untreated expands, the drug holds the seed. Stated as
+    # the two facts rather than as a fold-ratio over a vehicle arm whose
+    # own expansion is now set by the loss factor. Measured 28 and 10 --
+    # re-measure, do not re-pin.
+    assert n_untreated > 2 * 10, (n_untreated, n_drug)
+    assert n_drug <= 12, (n_untreated, n_drug)
+    assert n_untreated == 28 and n_drug == 10, (n_untreated, n_drug)
     assert signalling(both) < signalling(drug) < signalling(untreated)
     assert signalling(both) < 0.05
 

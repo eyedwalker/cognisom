@@ -56,6 +56,11 @@ DEATH_CAUSE_LABELS = {
     "hypoxia": "Starved of oxygen",
     "androgen_withdrawal": "Androgen withdrawal (the drug)",
     "immune_killed": "Killed by an immune cell",
+    # The baseline loss every tumour runs: apoptosis, necrosis,
+    # anoikis and shedding taken together as one rate, because the
+    # measurement behind it (Steel's cell loss factor) does not
+    # separate them either. See CANCER_CELL_LOSS_FACTOR.
+    "cell_loss": "Lost to the tumour's own turnover",
     "unknown": "Cause not recorded",
 }
 

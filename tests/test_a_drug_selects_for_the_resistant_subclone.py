@@ -210,9 +210,28 @@ def test_the_subclone_survives_a_checkpoint(tmp_path):
 #: 2026-11-11. Carrier share of live cancer cells at the end, and tumour
 #: PSA (psa_cancer_total) at the start / its lowest / the end.
 #: Re-measure, do not re-pin.
+#:
+#: RE-MEASURED 2026-12-21, when the tumour started losing two thirds of
+#: what it makes (CANCER_CELL_LOSS_FACTOR; see
+#: test_the_tumour_loses_what_it_makes.py). Each arm moved by exactly as
+#: much as its own division count gives the loss term to work with:
+#:
+#:   arm            cancer divisions   cells lost   share    end PSA
+#:   untreated            56               38       0.036     800.6
+#:   Enzalutamide         15                7       0.778    1232.3
+#:   Darolutamide          0                0       0.100      28.6
+#:
+#: The Darolutamide arm is UNMOVED TO THE DIGIT, because the hazard is F
+#: times the realized BIRTH rate and that arm never divides. The
+#: Enzalutamide arm's carrier share ROSE, 0.640 -> 0.778: turnover takes
+#: cells in proportion to the births they came from, so it falls hardest
+#: on the wild-type cells the drug has already stopped dividing least.
+#: The untreated arm's 0.100 -> 0.036 is ONE carrier among 28 cells and
+#: is read in test_without_the_drug_nothing_is_selected, which explains
+#: why a single founding lineage cannot carry a two-sided claim.
 MEASURED_48H = {
-    None:           {"share": 0.100, "psa": (286.0, 286.0, 4574.3)},
-    "Enzalutamide": {"share": 0.640, "psa": (286.0, 214.4, 1421.2)},
+    None:           {"share": 0.036, "psa": (286.0, 286.0, 800.6)},
+    "Enzalutamide": {"share": 0.778, "psa": (286.0, 206.0, 1232.3)},
     "Darolutamide": {"share": 0.100, "psa": (286.0, 28.6, 28.6)},
 }
 
@@ -264,10 +283,30 @@ def test_psa_falls_and_then_comes_back(arms):
 
 @pytest.mark.slow
 def test_without_the_drug_nothing_is_selected(arms):
+    """The control, stated as "the share does not RISE".
+
+    It used to be stated as "the share HOLDS", which it did at 0.100
+    until the tumour started losing two thirds of what it makes. It now
+    ends at 0.036: ONE carrier among 28 cells.
+
+    That move is not a mechanism and cannot be read as one. The founding
+    carrier is a SINGLE cell, so its lineage is one branching process
+    whose size after 48 h has a spread of the same order as its mean --
+    and the engine now kills cancer cells, which widens it further. A
+    two-sided bound on a one-lineage sample was measuring the seed.
+
+    What the control has to show is that the drug-free arm does not
+    ENRICH the carriers. The arm that does is asserted separately, at
+    0.100 -> 0.778 in test_enzalutamide_enriches_the_carriers, and the
+    two bounds do not overlap by a factor of twenty.
+    """
     share = arms[None]["share"]
-    assert share[-1] == pytest.approx(share[0], abs=0.05), (
-        "carriers and non-carriers grow alike untreated, so the share "
-        "holds", share[-1])
+    assert share[0] == pytest.approx(0.1)
+    assert share[-1] <= share[0], (
+        "the carriers were enriched with no drug given, which is the one "
+        "thing this control exists to rule out", share[-1])
+    # Beside the claim, not in place of it -- re-measure, do not re-pin.
+    assert share[-1] == pytest.approx(0.036, abs=0.005), share[-1]
 
 
 @pytest.mark.slow

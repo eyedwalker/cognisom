@@ -264,6 +264,60 @@ def ar_drive_rate_correction(sigma: float,
 #: should use these.
 MEASURED_DIVISION_HOURS = {'normal': 8333.0, 'cancer': 1111.0}
 
+#: Steel's cell loss factor for the tumour: the share of cells a tumour
+#: makes that it then loses again, F = 1 - Tpot/Td = deaths/divisions.
+#:
+#: DERIVED, not chosen, and identified exactly the way this repo's other
+#: clinical constant is. Tpot is this module's own measured clock, a
+#: labelling-index turnover of 1111 h = 46.29 d. Td is the doubling time
+#: implied by treatment_simulator.CALIBRATED_GROWTH_RATE_PER_DAY, itself
+#: derived from PROfound (NCT02987543) cohort A control-arm median rPFS:
+#:
+#:     F = 1 - 46.29 d / 138.9 d = 0.667
+#:
+#: so two thirds of what the tumour makes is lost again. Before this
+#: existed the engine's F was ZERO -- nothing but oxygen starvation, the
+#: androgen-withdrawal drug and immune cells could kill, and an
+#: untreated well-perfused tumour faced none of them. Measured over 30
+#: simulated days on the measured clock: 80 cancer cells became 118 and
+#: nothing died. See tests/test_the_tumour_loses_no_cells.py.
+#:
+#: PLAUSIBILITY, not calibration: Zharinov 2019 (PMID 31489112, 109
+#: prostate cancer patients) puts the measured median F at 98.2% (IQR
+#: 91.03-99.40), graded by stage 99.05 local / 98.80 locally advanced /
+#: 90.65 metastatic, and Steel's general human-tumour estimate is ~77%.
+#: 0.667 is BELOW that range and the difference is a measure mismatch,
+#: not an error: Zharinov's growth rate is a PSA doubling time and this
+#: one is a RECIST volume rate, which differ by ~3.6x in that study's
+#: own metastatic stratum. The two must not be reconciled into one
+#: number. The value here is derived from the volume rate because the
+#: outcome model it has to meet is a volume model.
+CANCER_CELL_LOSS_FACTOR = 0.667
+
+#: Normal epithelium carries NO loss term, and that is a modelling
+#: decision with a measurement behind it rather than an omission.
+#:
+#: Adult prostate epithelium is not growing, so births and deaths do
+#: balance in the patient. But this engine already represents that
+#: balance a different way: division is age-gated AND capacity-gated
+#: (`cell.age >= division_time` and `_division_permitted`), so a
+#: confluent tissue stops dividing because there is nowhere to put a
+#: daughter. Homeostasis is space-limited here, not turnover-limited.
+#:
+#: Adding a memoryless death hazard on top double-counts it, and
+#: MEASURED 2026-12-21 it does not merely double-count, it destroys the
+#: tissue: at F = 1 over a 72 h run against a 90 h cycle, 80 normal
+#: cells took 110 deaths against 85 divisions across the whole tissue --
+#: an aggregate F of 1.294, more deaths than divisions, because death
+#: is memoryless while division must wait for both the clock and the
+#: room. The tumour is the population this engine lets grow without a
+#: capacity gate, so the tumour is where the loss term belongs.
+#:
+#: Page 2006 (PMID 16882745) found benign proliferation and apoptosis
+#: unchanged 28 days into castration, so treatment would not move this
+#: one even if it existed.
+NORMAL_CELL_LOSS_FACTOR = 0.0
+
 #: IFN-gamma raises surface MHC-I on tumour cells by a mean 50% (five
 #: glioma lines, Naganuma 1998, PMID 9821108; same direction in prostate,
 #: Martini 2010, PMID 20304037, magnitude not given). The GAIN is from a
@@ -597,6 +651,44 @@ class CellularModule(SimulationModule):
             self.config.get('androgen_withdrawal_death_per_hour', 0.01))   # ESTIMATE, /h at full withdrawal
         self.anoxic_death_per_hour = float(
             self.config.get('anoxic_death_per_hour', ANOXIC_DEATH_PER_HOUR))
+        # Cell loss: the death side of the proliferation balance. Stated
+        # as Steel's F -- a SHARE of this cell type's own division rate,
+        # never an absolute per-hour rate -- so that it is invariant to
+        # the clock. That matters here: the compressed default runs
+        # division ~93x faster than real time while killing and drug
+        # binding run in real time (see MEASURED_DIVISION_HOURS). An
+        # absolute hazard would make F depend on which clock a run chose,
+        # and a preset switched to the measured clock would silently
+        # become a tumour that loses 93x too much.
+        self.cancer_cell_loss_factor = float(self.config.get(
+            'cancer_cell_loss_factor', CANCER_CELL_LOSS_FACTOR))
+        self.normal_cell_loss_factor = float(self.config.get(
+            'normal_cell_loss_factor', NORMAL_CELL_LOSS_FACTOR))
+        for _name, _f in (('cancer_cell_loss_factor', self.cancer_cell_loss_factor),
+                          ('normal_cell_loss_factor', self.normal_cell_loss_factor)):
+            if not 0.0 <= _f <= 1.0:
+                raise ValueError(
+                    f"{_name} is Steel's cell loss factor, the share of "
+                    f"divisions that are matched by a death, and must be "
+                    f"between 0 and 1, not {_f!r}. Above 1 the tissue "
+                    f"would lose more cells than it makes at every size, "
+                    f"which is a shrinking rate, not a loss factor.")
+        #: Deaths attributed to the loss term, for the cause breakdown.
+        self.cell_loss_deaths = 0
+        #: Numerator and denominator of the REALIZED cancer birth rate,
+        #: which is what the loss hazard is scaled by. Keyed to the
+        #: realized rate and not the nominal period 1/division_time
+        #: because division here is gated three times over -- by age, by
+        #: `_division_permitted` (no room in confluent tissue), and by
+        #: AR suppression -- while a death hazard is memoryless and
+        #: gated by none of them. MEASURED 2026-12-21 against the
+        #: nominal period: births ran at 62% of nominal while deaths hit
+        #: their target, so the realized F came out 0.968 against a
+        #: designed 0.667. Scaling by what actually happened makes F
+        #: mean what Steel means by it -- deaths per division -- instead
+        #: of deaths per division the clock would have allowed.
+        self.cancer_divisions = 0
+        self.cancer_cell_hours = 0.0
         # Where the initial cells start in their cycle: 'asynchronous' (the
         # default) staggers them over the steady-state age distribution;
         # 'synchronous' starts every cell at age 0, as before -- for tests
@@ -1283,6 +1375,13 @@ class CellularModule(SimulationModule):
         cells_to_divide = []
         cells_to_die = []
         cells_to_die_withdrawn = []
+        cells_to_die_lost = []
+
+        # Denominator of the realized cancer birth rate. Accumulated
+        # BEFORE this step's divisions and deaths, so a cell is credited
+        # with the hours it actually lived.
+        self.cancer_cell_hours += sum(
+            1 for c in self.cells.values() if c.cell_type == 'cancer') * dt
 
         # The module's own clock, so an escape event can be dated.
         self.clock_h += dt
@@ -1376,7 +1475,27 @@ class CellularModule(SimulationModule):
                     hazard = self.androgen_withdrawal_death_per_hour * (1.0 - s)
                     if np.random.random() < -np.expm1(-hazard * dt):
                         cells_to_die_withdrawn.append(cell_id)
-        
+
+            # Cell loss. A tumour does not keep everything it makes:
+            # Steel's F is the share of divisions matched by a death,
+            # and before this term the engine's F was zero. The hazard
+            # is F times the cell's own BASELINE division rate.
+            #
+            # BASELINE, not the effective division_time computed above,
+            # and that is the whole treatment story. Androgen withdrawal
+            # lengthens the cycle; if loss were scaled by the lengthened
+            # cycle too, the two would cancel and a treated tumour would
+            # sit at exactly the same size as an untreated one. Keyed to
+            # the baseline, division slows while loss carries on, so the
+            # tumour REGRESSES -- which is what androgen deprivation
+            # does to a patient, and it emerges here from the balance
+            # rather than being applied as an effect.
+            if cell_id not in cells_to_die and cell_id not in cells_to_die_withdrawn:
+                loss_hazard = self._cell_loss_hazard(cell)
+                if loss_hazard > 0.0:
+                    if np.random.random() < -np.expm1(-loss_hazard * dt):
+                        cells_to_die_lost.append(cell_id)
+
         # Process divisions
         for cell_id in cells_to_divide:
             self._divide_cell(cell_id)
@@ -1387,7 +1506,68 @@ class CellularModule(SimulationModule):
         for cell_id in cells_to_die_withdrawn:
             self.androgen_withdrawal_deaths += 1
             self._kill_cell(cell_id, cause='androgen_withdrawal')
+        for cell_id in cells_to_die_lost:
+            self.cell_loss_deaths += 1
+            self._kill_cell(cell_id, cause='cell_loss')
     
+    def _cell_loss_hazard(self, cell: 'CellState') -> float:
+        """Per-hour hazard of this cell being lost to the tumour's own turnover.
+
+        Steel's cell loss factor F is a RATIO -- deaths per division --
+        so the hazard that delivers it is F times the birth rate the
+        population is actually achieving:
+
+            hazard = F * (cancer divisions so far / cancer cell-hours so far)
+
+        Using the realized rate rather than ``1 / division_time`` is the
+        whole correctness of this term. Division is gated by age, by
+        room (`_division_permitted`) and by AR suppression; death is
+        memoryless and gated by none of them. Scaled by the nominal
+        period the term overshot: measured 2026-12-21 on the section
+        tissue, 304 deaths against 314 divisions, F = 0.968 where 0.667
+        was asked for. Scaled by the realized rate the two track by
+        construction.
+
+        Returns 0.0 until the tumour has actually divided, which is
+        correct rather than a special case: a ratio of deaths to
+        divisions is not defined before there are any divisions, and a
+        tumour cannot have lost a share of what it has not yet made.
+
+        Normal cells return 0.0 -- see NORMAL_CELL_LOSS_FACTOR for why
+        this engine represents epithelial homeostasis as a capacity
+        limit instead.
+        """
+        if cell.cell_type == 'cancer':
+            loss_f = self.cancer_cell_loss_factor
+        else:
+            loss_f = self.normal_cell_loss_factor
+            if loss_f <= 0.0:
+                return 0.0
+            # A normal-cell loss factor, if a caller sets one, has no
+            # realized-rate estimator behind it; fall back to the
+            # nominal period and say so rather than silently using the
+            # cancer population's rate.
+            return loss_f / self.division_time_normal if self.division_time_normal > 0 else 0.0
+
+        if loss_f <= 0.0 or self.cancer_cell_hours <= 0.0:
+            return 0.0
+        if self.cancer_divisions <= 0:
+            return 0.0
+        realized_birth_rate = self.cancer_divisions / self.cancer_cell_hours
+        # A ratio estimator with a near-empty denominator is not a rate.
+        # A cell cannot divide more often than once per division_time, so
+        # divisions per cell-hour is bounded above by 1 / division_time --
+        # an arithmetic ceiling, not a tuned parameter. The estimator
+        # exceeds it only when divisions were counted that the cell-hours
+        # were not: a caller that calls _divide_cell() before the first
+        # update() reports 1 division against ~0 cell-hours, which gave a
+        # hazard of 67 per hour and killed the daughter inside one step
+        # (test_division_inheritance, 2026-12-21).
+        if self.division_time_cancer > 0:
+            realized_birth_rate = min(
+                realized_birth_rate, 1.0 / self.division_time_cancer)
+        return loss_f * realized_birth_rate
+
     def _update_metabolism(self, cell: CellState, dt: float):
         """Update cell metabolism"""
         if cell.cell_type == 'cancer':
@@ -1612,7 +1792,10 @@ class CellularModule(SimulationModule):
         })
         
         self.total_divisions += 1
-    
+        if parent.cell_type == 'cancer':
+            # Numerator of the realized birth rate the loss term reads.
+            self.cancer_divisions += 1
+
     # ── heritable immune escape ──────────────────────────────────────
 
     def _maybe_escape(self, daughter: CellState) -> Optional[str]:
