@@ -148,9 +148,17 @@ MODS = {"cellular": True, "spatial": True, "vascular": True,
 #: RE-MEASURED 2026-12-06 with the AR drive spread on by default. Only
 #: `signalling` moved, because it is a mean of a now-spread quantity;
 #: `cancer` is unmoved, because the spread does not reach division.
+#:
+#: RE-MEASURED 2026-12-21 with the tumour losing two thirds of what it
+#: makes (CANCER_CELL_LOSS_FACTOR). The two arms that GROW went 160 ->
+#: 28; the Darolutamide arm, which the drug holds at its seed, is
+#: unmoved to the digit, because the loss hazard is F times the realized
+#: BIRTH rate and that arm never divides. `signalling` moved with the
+#: cell count in the two growing arms by the same factor, 1.0330, since
+#: it is a sample mean over the arm's own ids.
 MEASURED_48H = {
-    None:           {"signalling": 1.0586, "cancer": 160},
-    "Enzalutamide": {"signalling": 3.2287, "cancer": 160},
+    None:           {"signalling": 1.0325, "cancer": 28},
+    "Enzalutamide": {"signalling": 3.1490, "cancer": 28},
     "Darolutamide": {"signalling": 0.1008, "cancer": 10},
 }
 

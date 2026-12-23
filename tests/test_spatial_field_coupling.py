@@ -674,26 +674,55 @@ def test_the_hypoxia_preset_still_produces_hypoxia(runs):
     # that can cross the tissue reach more of the tumour -- and it
     # pushes the cause of cancer death further toward the immune
     # compartment, which is exactly the property asserted above.
-    assert 1 <= _deaths(runner, "hypoxia", "cancer") <= 3
+    #
+    # RE-MEASURED 2026-12-21, both scorers, when the tumour started
+    # losing two thirds of what it makes (CANCER_CELL_LOSS_FACTOR; see
+    # test_the_tumour_loses_what_it_makes.py). Starvation 4 / immune 17 /
+    # turnover 2 under PWM, 3 / 18 / 3 under MHCflurry. A THIRD CAUSE OF
+    # CANCER DEATH NOW EXISTS HERE and it is the smallest of the three,
+    # which is why the property above still reads "mainly by immune
+    # killing": the starved share is 4 of 23 and 3 of 24.
+    assert 1 <= _deaths(runner, "hypoxia", "cancer") <= 5
     # 22 after the ECM fix (was 25): in the Hypoxia preset the freed
     # infiltrate kills slightly FEWER, opposite to Baseline's +32%,
     # because a tumour that is no longer shielded by saturated matrix
     # loses more cells early to the immune compartment and leaves fewer
     # to kill later. Bound widened to the re-measured value.
-    assert 20 <= _deaths(runner, "immune_killed", "cancer") <= 28
+    # 17 / 18 with turnover on, from 25 / 26: the loss term takes cancer
+    # cells the immune compartment would otherwise have reached, so the
+    # total it can kill falls. Bound moved to the re-measured pair.
+    assert 15 <= _deaths(runner, "immune_killed", "cancer") <= 22
     # 24 after the ECM fix (2 hypoxic + 22 immune), from 27. Widened to
     # the re-measured total; the property asserted above -- that the
     # immune compartment, not hypoxia, is what kills this tumour -- is
     # unchanged and is stronger, since the immune share rose.
-    assert 22 <= (_deaths(runner, "hypoxia", "cancer")
-                  + _deaths(runner, "immune_killed", "cancer")) <= 30
+    # 23 / 24 with turnover on (starved + immune only; turnover is the
+    # third component and is counted in total_deaths below).
+    assert 19 <= (_deaths(runner, "hypoxia", "cancer")
+                  + _deaths(runner, "immune_killed", "cancer")) <= 28
+    # The tumour's own turnover, which exists in this preset because the
+    # tumour divides here: 2 cells lost against 3 cancer divisions under
+    # PWM, 3 against 4 under MHCflurry. Small because the tumour is
+    # small, and asserted so a return to a zero loss factor is visible.
+    assert 1 <= _deaths(runner, "cell_loss", "cancer") <= 5
     # Exactly the two components above (normal starved + cancer), so it
     # carries no information they do not: 63 under MHCflurry, 65 under
     # PWM. Same stream-shift and scorer caveats.
     # 57 after the ECM fix, from 63-65. Bound widened to the re-measured
     # value; it is the sum of the two components above, so it says
     # nothing they do not.
+    # It is now the sum of FOUR components -- normal starved, cancer
+    # starved, cancer killed, cancer lost to turnover -- and it still
+    # says nothing they do not: 37+4+17+2 = 60 under PWM, 40+3+18+3 = 64
+    # under MHCflurry. Asserted as that identity rather than as a bare
+    # band, so a death with a cause this test does not name shows up.
     assert 55 <= cells.total_deaths <= 68
+    assert cells.total_deaths == (
+        _deaths(runner, "hypoxia", "normal")
+        + _deaths(runner, "hypoxia", "cancer")
+        + _deaths(runner, "immune_killed", "cancer")
+        + _deaths(runner, "cell_loss", "cancer")), (
+        "a cell died of a cause this preset does not account for")
     # The 24 h snapshot: hypoxic cells are still there at the end now --
     # hypoxia is survivable, as Papandreou found -- and some are near anoxia.
     # 32 -> 26 since division_time_normal became 90 h, the same cause as

@@ -111,8 +111,21 @@ def test_normal_tissue_survives_a_day_of_the_baseline_scenario():
     # 80 seeded and division_time_normal = 24 h, so the cohort roughly
     # doubles. The exact count is not the invariant and pinning it makes the
     # test brittle against any unrelated change to division timing -- what
-    # matters is that nothing dies and the population grows.
-    assert cel.total_deaths == 0, f"{cel.total_deaths} cells died"
+    # matters is that no NORMAL cell dies and the population grows.
+    #
+    # STARVATION, not total deaths: since 2026-12-21 cancer cells are
+    # lost to the tumour's own turnover at CANCER_CELL_LOSS_FACTOR, so a
+    # baseline run has cancer deaths by design. Those say nothing about
+    # whether oxygen reached the epithelium, which is what this file is
+    # about. With the immune module off and no drug, the only other way
+    # to die here IS starvation, and normal cells carry no loss term at
+    # all -- so this subtraction is exactly "nobody starved", which is
+    # the claim, stated more precisely than the old total ever did.
+    # Measured on this run: 13 deaths, all cancer, all cause
+    # 'cell_loss', zero normal, zero starved.
+    starved = (cel.total_deaths - cel.cell_loss_deaths
+               - cel.androgen_withdrawal_deaths)
+    assert starved == 0, f"{starved} cells starved"
     assert len(normal) >= 80, (
         f"the seeded cohort did not survive: {len(normal)} normal cells left"
     )
