@@ -24,6 +24,7 @@ If that test fails, something was WIRED. The fix is to flip the row to
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -207,6 +208,52 @@ def test_every_module_row_that_changes_a_run_shows_its_work():
             f"{row.key!r} changes a run and the page does not say how it "
             "reaches its answer, which is the whole question this page "
             "exists to answer")
+
+
+#: A cell or death COUNT in prose, e.g. "1,712" or "14 cells".
+_A_COUNT = re.compile(r"\b\d{1,3}(?:,\d{3})+\b|\b\d+\s+(?:cells|deaths)\b")
+#: The two things a count needs before it can be reproduced or re-checked.
+_A_LAYOUT = re.compile(r"\b(?:slab|SLAB|ring|RING|section|SECTION)\b")
+_A_DURATION = re.compile(r"\b\d+(?:\.\d+)?\s*(?:h|hours?|days?|week)\b")
+
+
+def test_a_quoted_count_names_the_run_that_produced_it():
+    """A number with no configuration beside it cannot be re-checked.
+
+    This is the rot that actually happened. The lymphatic row said the
+    sink "removes 2 cells under enzalutamide and 5 untreated -- a real
+    sink, and a small one beside the 175 and 26 deaths from other
+    causes", naming neither layout nor tumour fraction. Adding the
+    tumour's own turnover on 2026-12-21 moved every one of those four
+    numbers and no test noticed, because none of them was pinned
+    anywhere; the page went on serving them on cognisom.com. Worse, the
+    configuration could not be recovered afterwards -- three candidate
+    layouts each reproduced some of the four and none reproduced all,
+    so the claim could not even be CORRECTED without re-deciding what
+    it had been about.
+
+    The property, not the measurement: a count has to arrive with the
+    layout and the duration that produced it. Re-measuring then has
+    somewhere to start, and a reader can tell whether the number is
+    about their run.
+
+    Scope is deliberately the worked example, the field whose whole job
+    is to show the work. ``limitation`` also carries counts -- the
+    epigenetic row's cost measurement among them -- and naming the run
+    for those would mean re-measuring them, which is a separate task.
+    """
+    unconfigured = []
+    for row in MODULES:
+        example = row.worked_example or ""
+        if not _A_COUNT.search(example):
+            continue
+        if not (_A_LAYOUT.search(example) and _A_DURATION.search(example)):
+            unconfigured.append((row.key, _A_COUNT.findall(example)[:4]))
+    assert not unconfigured, (
+        "these worked examples quote a count without naming the run "
+        f"behind it: {unconfigured}. Give the layout (slab/ring/section) "
+        "and the duration, so the number can be re-measured when the "
+        "engine moves under it.")
 
 
 #: The functions by which an "inert" module could change a cell's fate.

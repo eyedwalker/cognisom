@@ -249,10 +249,21 @@ MODULES: Tuple[ModuleRow, ...] = (
         "Lymphatic vessels, intravasation, and a metastasis counter.",
         "cognisom/modules/lymphatic_module.py", CHANGES,
         "A cancer cell that meets a lymphatic can leave the tissue. "
-        "Measured over 48 h on a ~1,500-cell tumour, this removes 2 "
-        "cells under enzalutamide and 5 untreated -- a real sink, and "
-        "a small one beside the 175 and 26 deaths from other causes in "
-        "those same two arms.",
+        "MEASURED 2026-12-24 on the SLAB layout with the tumour at 74% "
+        "of the tissue, over 48 h, seed 11, the shipped module set, "
+        "PWM scorer: the sink removes 14 cells untreated and 6 under "
+        "enzalutamide, against 2,267 and 223 deaths in those same two "
+        "arms -- a real sink, and a small one. The configuration is "
+        "named because it decides the answer: the sink only fires "
+        "where the vessel ring crosses the tumour margin, and on the "
+        "default SECTION layout it removes nobody at all. Adding the "
+        "tumour's own turnover (CANCER_CELL_LOSS_FACTOR) both shrank "
+        "the sink and enlarged what it is compared against -- "
+        "untreated departures fell 26 to 14 along with the tumour "
+        "itself (5,205 cancer cells to 1,712) while deaths rose 268 "
+        "to 2,267. The enzalutamide arm is unmoved to the digit, "
+        "because a suppressed tumour does not divide and the loss "
+        "hazard scales by the REALIZED birth rate.",
         "Both of its rates are ESTIMATES, and the metastasis counter is "
         "a mechanism demonstration, not a prediction. Do not read "
         "'Metastasis Risk' as a risk."),
