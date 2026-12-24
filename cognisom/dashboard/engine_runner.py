@@ -835,9 +835,31 @@ class EngineRunner:
                     "not carry; those parameters are not applied",
                     self.treatment.drugs, self.treatment.unapplied_modules)
         if overrides:
+            # Keyed by MODULE, so the values are per-module dicts. An
+            # unknown key is a mistake and not a preset that lacks the
+            # module: module_configs above is a fixed dict holding every
+            # module name whatever the scenario, so the treatment path's
+            # "said, not swallowed" case (the bridge's 'ode', a module no
+            # preset registers) cannot arise here. Silently dropping it
+            # cost a whole measurement on 2026-12-23: a flat
+            # overrides={'cancer_cell_loss_factor': 0.0} was read as a
+            # module named 'cancer_cell_loss_factor', changed nothing,
+            # and reported the arm with the term and the arm without it
+            # as IDENTICAL -- which reads exactly like "this parameter
+            # does not matter".
+            unknown = [mod for mod in overrides
+                       if mod not in self.module_configs]
+            if unknown:
+                raise ValueError(
+                    f"overrides is keyed by MODULE, and {unknown!r} "
+                    f"names no module of this runner. Valid keys: "
+                    f"{sorted(self.module_configs)}. A parameter goes "
+                    f"INSIDE its module's dict -- to set a cellular "
+                    f"parameter write "
+                    f"overrides={{'cellular': {{'<param>': <value>}}}}, "
+                    f"not overrides={{'<param>': <value>}}.")
             for mod, params in overrides.items():
-                if mod in self.module_configs:
-                    self.module_configs[mod].update(params)
+                self.module_configs[mod].update(params)
 
         # Which modules to enable (all by default)
         self.modules_enabled = modules_enabled or {

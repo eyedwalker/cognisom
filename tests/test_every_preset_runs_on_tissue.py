@@ -105,6 +105,36 @@ def test_an_unknown_tissue_is_refused():
     assert TISSUE_LAYOUTS == ("slab", "ring", "section")
 
 
+def test_a_parameter_passed_where_a_module_belongs_is_refused():
+    """``overrides`` is keyed by MODULE, and used to drop a bad key.
+
+    The silent drop is worse than it sounds, because what it silences is
+    the experiment rather than the run. Measuring the cell-loss term on
+    2026-12-23 with
+    ``overrides={'cancer_cell_loss_factor': 0.0}`` -- the parameter
+    hoisted out of its module dict -- changed nothing, so the arm WITH
+    the term and the arm WITHOUT it came back identical, which reads
+    exactly like a parameter that does not matter. The treatment path
+    eleven lines up already collects what it could not apply and says
+    so ("said, not swallowed"); this one did not.
+
+    It refuses rather than warns because, unlike that path, there is no
+    innocent case: ``module_configs`` is a fixed dict carrying every
+    module name whatever the scenario, so a key it lacks is never a
+    preset that lacks the module.
+    """
+    with pytest.raises(ValueError, match="overrides is keyed by MODULE"):
+        EngineRunner(overrides={"cancer_cell_loss_factor": 0.0})
+    # The message has to name the fix, not just the fault.
+    with pytest.raises(ValueError, match=r"'cellular'"):
+        EngineRunner(overrides={"division_time_cancer": 12.0})
+    # A real module key still goes through untouched.
+    runner = EngineRunner(
+        overrides={"cellular": {"cancer_cell_loss_factor": 0.0}})
+    assert runner.module_configs["cellular"][
+        "cancer_cell_loss_factor"] == 0.0
+
+
 def test_tissueslab_passes_through_untouched():
     assert slab_variant(SCENARIOS["TissueSlab"]) == SCENARIOS["TissueSlab"]
 
